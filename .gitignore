@@ -1,0 +1,41 @@
+# Python bytecode and interpreter caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+
+# Test, lint, coverage, and build output
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+*.egg-info/
+
+# Editors and operating-system files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Runtime databases and local logs
+*.sqlite
+*.sqlite3
+*.db
+*.log
+
+# IMPORTANT: .kiro/ is intentionally NOT ignored.
+# Kiro steering, specs, and hooks are versioned project artifacts.

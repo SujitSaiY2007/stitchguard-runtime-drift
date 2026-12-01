@@ -1,0 +1,22 @@
+[project]
+name = "stitchguard-runtime-drift"
+version = "0.1.0"
+description = "Cross-layer runtime incident reconstruction and safe policy response."
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = [
+  "streamlit>=1.40",
+  "pandas>=2.2",
+  "pydantic>=2.0",
+  "plotly>=5.24",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+respect-gitignore = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-ra"
