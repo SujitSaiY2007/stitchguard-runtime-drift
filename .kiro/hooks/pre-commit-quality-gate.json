@@ -4,7 +4,7 @@
     {
       "name": "StitchGuard pre-task quality gate",
       "description": "Run Ruff and the complete test suite before a Kiro spec task begins. Treat a failure as a stop condition; do not commit known-broken work. Kiro exposes task-execution hooks rather than a native Git pre-commit trigger.",
-      "trigger": "PreTaskExecution",
+      "trigger": "PreTaskExec",
       "action": {
         "type": "command",
         "command": "ruff check . && python -m pytest -q"
