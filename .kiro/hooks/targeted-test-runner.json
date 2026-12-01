@@ -1,0 +1,15 @@
+{
+  "version": "v1",
+  "hooks": [
+    {
+      "name": "StitchGuard targeted test runner",
+      "description": "Run the repository test suite after Kiro saves a Python source or test file so regressions are reported in the current session.",
+      "trigger": "PostFileSave",
+      "matcher": "^(app|config)\\.py$|^(adapters|core|database|ui|tests)/.*\\.py$",
+      "action": {
+        "type": "command",
+        "command": "python -m pytest -q"
+      }
+    }
+  ]
+}
