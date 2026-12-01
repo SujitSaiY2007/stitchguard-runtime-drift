@@ -2,7 +2,7 @@
 
 from hypothesis import given, strategies as st
 
-from core.event_schema import NormalizedEvent
+from core.event_schema import CorrelatedIncident, NormalizedEvent, Severity
 
 
 @given(st.text(min_size=1, max_size=48).filter(lambda value: bool(value.strip())))
@@ -26,8 +26,22 @@ def test_valid_event_identifiers_survive_contract_validation(event_id: str) -> N
 
 
 @given(st.integers(min_value=1, max_value=300))
-def test_correlation_window_configuration_is_positive_and_bounded(
-    window_seconds: int,
-) -> None:
-    """Any integer inside the supported range remains a valid window duration."""
-    assert 1 <= window_seconds <= 300
+def test_incident_accepts_only_configured_window_range(window_seconds: int) -> None:
+    """A generated valid window is retained by the validated incident contract."""
+    incident = CorrelatedIncident.model_validate(
+        {
+            "incident_id": "property-incident",
+            "title": "Generated correlation window",
+            "severity": Severity.WARNING,
+            "start_time": "2026-12-01T10:00:00Z",
+            "end_time": "2026-12-01T10:00:30Z",
+            "host_id": "host-property",
+            "service_id": "service-property",
+            "process_id": "process-property",
+            "evidence_event_ids": ["evidence-a", "evidence-b"],
+            "correlation_window_seconds": window_seconds,
+            "explanation": "Generated window accepted by the contract.",
+        }
+    )
+    assert incident.correlation_window_seconds == window_seconds
+    assert 1 <= incident.correlation_window_seconds <= 300
