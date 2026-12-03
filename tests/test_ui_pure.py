@@ -14,7 +14,9 @@ import plotly.graph_objects as go
 import pytest
 
 from config import SCENARIO_FILES
+from core.event_schema import Severity
 from core.pipeline import PipelineResult, ReplayFrame, run_scenario
+from ui.dashboard import default_scenario_index
 from ui.incident_timeline import (
     LANE_CATEGORIES,
     MARKER_STYLES,
@@ -237,14 +239,18 @@ def test_cascade_full_frame_has_two_labelled_dashed_sutures(
     assert [trace.meta["group_id"] for trace in sutures] == [group_id, group_id]
 
 
-def test_cascade_frame_at_cursor_7_has_one_suture_and_no_incident(
+def test_cascade_frame_at_cursor_7_has_one_suture_and_a_high_incident(
     results: dict[str, PipelineResult],
 ) -> None:
-    """Validates: Requirements 9.3, 13.10."""
+    """Validates: Requirements 9.3, 13.10, 14.9."""
     frame = results[CASCADE].frame(7)
     figure = build_autopsy_figure(frame)
 
-    assert frame.incidents == ()
+    (record,) = frame.incidents
+    assert record.incident.incident_id == "INC-cascade-proc-01-20261201T100000Z"
+    assert record.incident.severity == Severity.HIGH
+    (link,) = frame.sutures
+    assert link.group_id == record.correlation.group_id
     _assert_three_lanes(figure)
     (suture,) = _sutures(figure)
     assert suture.line.dash == "dash"
@@ -290,3 +296,14 @@ def test_figure_draws_exactly_the_frame_sutures_at_every_cursor(
         assert [trace.meta["group_id"] for trace in sutures] == [
             link.group_id for link in frame.sutures
         ]
+
+
+@pytest.mark.parametrize(
+    ("default", "expected"),
+    [("Cascading Failure", 1), ("Isolated Anomaly", 2), (None, 0), ("Missing Scenario", 0)],
+)
+def test_default_scenario_index_selects_the_listed_default_else_the_first(
+    default: str | None, expected: int
+) -> None:
+    """Validates: Requirements 8.15."""
+    assert default_scenario_index(list(SCENARIO_FILES), default) == expected

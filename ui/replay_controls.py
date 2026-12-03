@@ -20,14 +20,17 @@ Session-state contract (keys from the design):
   ``mark_full_run`` at the top of every full run in ``app.py``) and the value
   the ticker last saw. Streamlit also calls a fragment once during every full
   run; the ticker skips that call so each step waits for the timer.
-- ``sg_environment``, ``sg_action_status``, ``sg_last_simulation``: playbook
-  state, reset on scenario change.
+- ``sg_simulated_actions``, ``sg_action_status``, ``sg_last_simulation``:
+  playbook state, cleared on scenario change and on Reset. The simulated
+  actions are the Session_Simulations in simulation order; the current
+  Simulated_Environment is never stored but derived from them and the frame's
+  initial environment (``ui.playbook_panel.current_environment``).
 """
 
 from __future__ import annotations
 
 import html
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from datetime import UTC, datetime
 from typing import Any, Literal, get_args
 
@@ -41,15 +44,16 @@ __all__ = [
     "AUTOPLAY_KEY",
     "AUTOPLAY_STOP_KEY",
     "CURSOR_KEY",
-    "ENVIRONMENT_KEY",
     "LAST_SIMULATION_KEY",
     "LOADED_SCENARIO_KEY",
     "PAGE_RUN_KEY",
     "REPLAY_COMMANDS",
     "ReplayCommand",
+    "SIMULATED_ACTIONS_KEY",
     "TICKER_SEEN_RUN_KEY",
     "apply_command",
     "autoplay_tick",
+    "clear_playbook_state",
     "ensure_state",
     "format_utc",
     "mark_full_run",
@@ -69,7 +73,7 @@ AUTOPLAY_KEY = "sg_autoplay"
 AUTOPLAY_STOP_KEY = "sg_autoplay_stop"
 PAGE_RUN_KEY = "sg_page_run"
 TICKER_SEEN_RUN_KEY = "sg_ticker_seen_run"
-ENVIRONMENT_KEY = "sg_environment"
+SIMULATED_ACTIONS_KEY = "sg_simulated_actions"
 ACTION_STATUS_KEY = "sg_action_status"
 LAST_SIMULATION_KEY = "sg_last_simulation"
 
@@ -157,14 +161,25 @@ def mark_full_run(state: SessionState | None = None) -> int:
     return counter
 
 
+def clear_playbook_state(state: SessionState) -> None:
+    """Clear the Session_Simulations, the session action statuses and the last simulation.
+
+    Afterwards the derived Simulated_Environment equals the frame's initial
+    environment. The audit store is not touched.
+    """
+    state[SIMULATED_ACTIONS_KEY] = ()
+    state[ACTION_STATUS_KEY] = {}
+    state[LAST_SIMULATION_KEY] = None
+
+
 def ensure_state(
     scenario: str, result: PipelineResult, state: SessionState | None = None
 ) -> None:
     """Initialise or reset replay and playbook state for ``scenario``.
 
     On a scenario change (including the first run) the cursor reveals every
-    event, Auto-play is off, and the Simulated_Environment, action statuses and
-    last simulation are reset to the scenario's initial values. On every run the
+    event, Auto-play is off, and the Session_Simulations, action statuses and
+    last simulation are cleared. On every run the
     cursor is clamped to ``0..len(result.events)`` and a pending
     ``sg_autoplay_stop`` request is applied. Call before the toggle renders.
     """
@@ -175,9 +190,7 @@ def ensure_state(
         state[CURSOR_KEY] = next_cursor("reveal_all", 0, total)
         state[AUTOPLAY_KEY] = False
         state.pop(AUTOPLAY_STOP_KEY, None)
-        state[ENVIRONMENT_KEY] = result.initial_environment
-        state[ACTION_STATUS_KEY] = {}
-        state[LAST_SIMULATION_KEY] = None
+        clear_playbook_state(state)
     else:
         state[CURSOR_KEY] = max(0, min(int(state.get(CURSOR_KEY, total)), total))
         if AUTOPLAY_KEY not in state:
@@ -188,14 +201,18 @@ def ensure_state(
 def apply_command(state: SessionState, command: ReplayCommand, total: int) -> int:
     """Move the cursor with ``command`` through the Step_Function and return it.
 
-    Reveal all and Reset also turn Auto-play off. Used by the button callbacks,
-    which Streamlit runs before the script body, so writing the toggle's key is
+    Reveal all and Reset also turn Auto-play off. Reset also clears the
+    Session_Simulations, the action statuses and the last simulation; Step and
+    Reveal all leave them unchanged. Used by the button callbacks, which
+    Streamlit runs before the script body, so writing the toggle's key is
     allowed there.
     """
     cursor = next_cursor(command, int(state.get(CURSOR_KEY, 0)), total)
     state[CURSOR_KEY] = cursor
     if command in _STOPS_AUTOPLAY:
         state[AUTOPLAY_KEY] = False
+    if command == "reset":
+        clear_playbook_state(state)
     return cursor
 
 
@@ -237,12 +254,19 @@ def _autoplay_ticker(total: int) -> None:
         st.rerun()  # scope="app": KPI, stream, timeline and evidence refresh
 
 
-def render_replay_controls(result: PipelineResult) -> ReplayFrame:
+def render_replay_controls(
+    result: PipelineResult, frame_for: Callable[[int], ReplayFrame] | None = None
+) -> ReplayFrame:
     """Render the replay controls and return the Replay_Frame for the current cursor.
 
     Requires ``ensure_state`` (and ``mark_full_run``) earlier in the same run.
     Step, Reveal all and Auto-play are disabled when every event is revealed;
     Reset is disabled when none is.
+
+    Args:
+        result: The full-scenario analysis.
+        frame_for: Returns the Replay_Frame for a clamped cursor. Defaults to
+            ``result.frame``; ``app.py`` passes a cached lookup.
     """
     state = st.session_state
     total = len(result.events)
@@ -250,7 +274,7 @@ def render_replay_controls(result: PipelineResult) -> ReplayFrame:
     cursor = max(0, min(int(state.get(CURSOR_KEY, total)), total))
     at_end = cursor >= total
     at_start = cursor <= 0
-    frame = result.frame(cursor)
+    frame = (frame_for or result.frame)(cursor)
 
     with st.container(key="sg_replay_controls"):
         step_col, reveal_col, reset_col, play_col, position_col = st.columns(

@@ -49,7 +49,7 @@ StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and co
 
 1. Choose **Cascading failure** and press **Auto-play**. Watch the stitches appear between lanes.
 2. Open the incident and read the evidence panel.
-3. Press **Approve and simulate**, then check the audit history and export the incident JSON.
+3. Press **Approve & simulate**, then check the audit history and export the incident JSON.
 4. Switch to **Isolated anomaly** to see a single spike correctly left unescalated.
 5. **Normal runtime** produces no alerts at all.
 

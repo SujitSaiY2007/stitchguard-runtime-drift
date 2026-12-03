@@ -2,10 +2,12 @@
 
 The panel shows the proposed actions for the selected incident and lets an
 operator approve or reject each one. Approval runs ``approve_and_simulate``
-against the in-memory Simulated_Environment held in session state; nothing on
-the host is touched. Recommendation logic stays in ``core.policy_engine``: the
-panel only reads ``PipelineResult.recommendations_for`` and calls the decision
-functions.
+against the in-memory Simulated_Environment; nothing on the host is touched.
+That environment is never stored: ``current_environment`` derives it from the
+frame's initial environment with the Session_Simulations re-applied, so a
+rehearsal made while an incident is HIGH stays in effect after it escalates. Recommendation logic stays in ``core.policy_engine``: the
+panel only reads ``ReplayFrame.recommendations_for`` (the Prefix_Result's
+actions) and calls the decision functions.
 
 Clicks are handled in ``on_click`` callbacks, which Streamlit runs only for the
 click that triggered the rerun, so a rerun without a click never simulates.
@@ -16,8 +18,9 @@ and storage call has succeeded, and otherwise store the error text under
 
 Session-state keys used here:
 
-- ``sg_environment``, ``sg_action_status``, ``sg_last_simulation``: defined in
-  ``ui.replay_controls`` and reset there on scenario change.
+- ``sg_simulated_actions``, ``sg_action_status``, ``sg_last_simulation``:
+  defined in ``ui.replay_controls`` and cleared there on scenario change and
+  Reset. Statuses are keyed by ``action_id``, which is stable across escalation.
 - ``sg_operator``: the operator text input (default ``local-operator``).
 - ``sg_playbook_error``: an error message from the last click, shown once.
 """
@@ -32,7 +35,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 import streamlit as st
 
-from core.event_schema import ActionStatus, ContainmentAction, CorrelatedIncident
+from core.event_schema import ActionStatus, ContainmentAction
 from core.pipeline import PipelineResult, ReplayFrame, export_incident
 from core.policy_engine import (
     ApprovalDecision,
@@ -42,13 +45,14 @@ from core.policy_engine import (
     SimulationRecord,
     approve_and_simulate,
     decide,
+    reapply_simulations,
 )
 from database.storage import AuditEntry, SQLiteStorage, StorageError
 from ui.replay_controls import (
     ACTION_STATUS_KEY,
     CURSOR_KEY,
-    ENVIRONMENT_KEY,
     LAST_SIMULATION_KEY,
+    SIMULATED_ACTIONS_KEY,
     format_utc,
 )
 
@@ -56,9 +60,15 @@ if TYPE_CHECKING:
     from core.incident_builder import IncidentRecord
 
 __all__ = [
+    "ACTION_BUTTON_COLUMNS",
+    "APPROVE_HELP",
+    "APPROVE_LABEL",
+    "AUDIT_COLUMNS",
     "DEFAULT_OPERATOR",
     "OPERATOR_KEY",
     "PLAYBOOK_ERROR_KEY",
+    "REJECT_HELP",
+    "REJECT_LABEL",
     "SIMULATION_ONLY",
     "Clock",
     "action_status",
@@ -66,6 +76,7 @@ __all__ = [
     "current_environment",
     "handle_approve",
     "handle_reject",
+    "incident_export",
     "render_playbook",
     "simulation_rows",
     "utc_now",
@@ -80,11 +91,36 @@ OPERATOR_MAX_CHARS = 64
 Clock = Callable[[], datetime]
 SessionState = MutableMapping[str, Any]
 
-_HANDLED_ERRORS = (StorageError, ApprovalRequiredError, ValueError)
+_HANDLED_ERRORS = (StorageError, ApprovalRequiredError, ValueError, LookupError)
 """Errors a click can raise. ``InvalidTransitionError`` and Pydantic validation
-errors are ``ValueError`` subclasses."""
+errors are ``ValueError`` subclasses; ``LookupError`` comes from an incident
+that is not in the frame's Prefix_Result."""
 
 _NO_HOST_CHANGE = "No host, process, network or service is changed."
+
+APPROVE_LABEL = "Approve & simulate"
+"""Button label. Streamlit renders labels as Markdown; a bare "&" that does not
+start an entity reference (``&name;``) stays literal text under CommonMark."""
+REJECT_LABEL = "Reject"
+APPROVE_HELP = (
+    f"{SIMULATION_ONLY}: records your approval, then rehearses this step in the "
+    f"in-app model at the replay time. {_NO_HOST_CHANGE}"
+)
+REJECT_HELP = f"{SIMULATION_ONLY}: records a rejection. Nothing is rehearsed."
+ACTION_BUTTON_COLUMNS = (3, 2)
+"""Approve and Reject column ratio inside an action card. The wider approve column
+keeps the "Approve & simulate" label on one line when three cards share the row."""
+AUDIT_COLUMNS = (
+    "Sequence",
+    "Status",
+    "Action ID",
+    "Action type",
+    "Actor",
+    "Executed at (UTC)",
+    "Outcome",
+)
+"""Audit-history column order. Status sits next to Sequence so the ``approved``
+and ``simulated`` rows of one approval are told apart in a narrow table."""
 
 
 def utc_now() -> datetime:
@@ -105,12 +141,32 @@ def action_status(state: SessionState, action: ContainmentAction) -> ActionStatu
     return ActionStatus(_statuses(state).get(action.action_id, action.status))
 
 
-def current_environment(state: SessionState, result: PipelineResult) -> SimulatedEnvironment:
-    """Return the session Simulated_Environment, or the scenario's initial one."""
-    environment = state.get(ENVIRONMENT_KEY)
-    if isinstance(environment, SimulatedEnvironment):
-        return environment
-    return result.initial_environment
+def _simulated_actions(state: SessionState) -> tuple[ContainmentAction, ...]:
+    stored = state.get(SIMULATED_ACTIONS_KEY)
+    return tuple(stored) if isinstance(stored, (tuple, list)) else ()
+
+
+def current_environment(state: SessionState, frame: ReplayFrame) -> SimulatedEnvironment:
+    """Return the current Simulated_Environment for ``frame``.
+
+    It is the frame's initial environment (from its Prefix_Result) with the
+    Session_Simulations re-applied in simulation order. It is never stored.
+    """
+    return reapply_simulations(frame.initial_environment, _simulated_actions(state))
+
+
+def _frame_action(frame: ReplayFrame, action: ContainmentAction) -> ContainmentAction:
+    """Return the frame's own recommendation with ``action.action_id``.
+
+    Raises:
+        ValueError: The frame's Prefix_Result does not recommend this action.
+    """
+    for candidate in frame.recommendations_for(action.incident_id):
+        if candidate.action_id == action.action_id:
+            return candidate
+    raise ValueError(
+        f"action {action.action_id} is not recommended at event {frame.cursor} of {frame.total}"
+    )
 
 
 def _operator(state: SessionState) -> str:
@@ -147,21 +203,21 @@ def _error_text(verb: str, action: ContainmentAction, exc: Exception) -> str:
 def handle_approve(
     state: SessionState,
     *,
-    result: PipelineResult,
-    incident: CorrelatedIncident,
+    frame: ReplayFrame,
     action: ContainmentAction,
     storage: SQLiteStorage,
     clock: Clock,
-    executed_at: datetime | None,
 ) -> SimulationRecord | None:
     """Approve and rehearse one proposed action, then record it in the audit store.
 
-    Steps: build an approving decision from ``clock()`` (Processing_Time), call
-    ``approve_and_simulate`` with the session environment and ``executed_at``
-    (the Replay_Time), save the incident, record the approved action, then record
-    the simulated action with the before and after environment as JSON. Session
-    state (environment, action statuses, last simulation) changes only after all
-    of these succeed.
+    Steps: take the action from ``frame.recommendations_for`` and the incident
+    from ``frame.incident`` (both from the frame's Prefix_Result), build an
+    approving decision from ``clock()`` (Processing_Time), call
+    ``approve_and_simulate`` with ``current_environment(state, frame)`` and
+    ``frame.replay_time`` as execution time, save the incident, record the
+    approved action, then record the simulated action with the before and after
+    environment as JSON. Session state (Session_Simulations, action statuses,
+    last simulation) changes only after all of these succeed.
 
     Returns:
         The Simulation_Record, or ``None`` when a step failed. On failure the
@@ -171,12 +227,15 @@ def handle_approve(
     state.pop(PLAYBOOK_ERROR_KEY, None)
     try:
         _require_proposed(state, action)
+        proposed = _frame_action(frame, action)
+        incident = frame.incident(proposed.incident_id).incident
         decision = _decision(state, clock, approved=True)
+        executed_at = frame.replay_time
         if executed_at is None:
             raise ValueError("no events are revealed, so there is no replay time to rehearse at")
-        environment = current_environment(state, result)
+        environment = current_environment(state, frame)
         approved, record = approve_and_simulate(
-            action, environment, decision, executed_at=executed_at
+            proposed, environment, decision, executed_at=executed_at
         )
         storage.save_incident(incident)
         storage.record_action(approved)
@@ -186,9 +245,9 @@ def handle_approve(
             after_state=record.after.model_dump(mode="json"),
         )
     except _HANDLED_ERRORS as exc:
-        state[PLAYBOOK_ERROR_KEY] = _error_text("Approve and simulate", action, exc)
+        state[PLAYBOOK_ERROR_KEY] = _error_text(APPROVE_LABEL, action, exc)
         return None
-    state[ENVIRONMENT_KEY] = record.after
+    state[SIMULATED_ACTIONS_KEY] = (*_simulated_actions(state), record.action)
     state[ACTION_STATUS_KEY] = {**_statuses(state), action.action_id: record.action.status}
     state[LAST_SIMULATION_KEY] = record
     return record
@@ -197,16 +256,17 @@ def handle_approve(
 def handle_reject(
     state: SessionState,
     *,
-    incident: CorrelatedIncident,
+    frame: ReplayFrame,
     action: ContainmentAction,
     storage: SQLiteStorage,
     clock: Clock,
 ) -> ContainmentAction | None:
     """Reject one proposed action and record the rejection in the audit store.
 
-    The Simulated_Environment is never changed. The action status in session
-    state changes only after the incident is saved and the rejected action is
-    recorded.
+    The action and the incident come from the frame's Prefix_Result. The
+    Session_Simulations, and so the Simulated_Environment, are never changed.
+    The action status in session state changes only after the incident is saved
+    and the rejected action is recorded.
 
     Returns:
         The rejected action, or ``None`` when a step failed (the error text is
@@ -215,7 +275,9 @@ def handle_reject(
     state.pop(PLAYBOOK_ERROR_KEY, None)
     try:
         _require_proposed(state, action)
-        rejected = decide(action, _decision(state, clock, approved=False))
+        proposed = _frame_action(frame, action)
+        incident = frame.incident(proposed.incident_id).incident
+        rejected = decide(proposed, _decision(state, clock, approved=False))
         storage.save_incident(incident)
         storage.record_action(rejected)
     except _HANDLED_ERRORS as exc:
@@ -226,33 +288,21 @@ def handle_reject(
 
 
 def _on_approve(
-    result: PipelineResult,
-    incident: CorrelatedIncident,
+    frame: ReplayFrame,
     action: ContainmentAction,
     storage: SQLiteStorage,
     clock: Clock,
-    executed_at: datetime | None,
 ) -> None:
-    handle_approve(
-        st.session_state,
-        result=result,
-        incident=incident,
-        action=action,
-        storage=storage,
-        clock=clock,
-        executed_at=executed_at,
-    )
+    handle_approve(st.session_state, frame=frame, action=action, storage=storage, clock=clock)
 
 
 def _on_reject(
-    incident: CorrelatedIncident,
+    frame: ReplayFrame,
     action: ContainmentAction,
     storage: SQLiteStorage,
     clock: Clock,
 ) -> None:
-    handle_reject(
-        st.session_state, incident=incident, action=action, storage=storage, clock=clock
-    )
+    handle_reject(st.session_state, frame=frame, action=action, storage=storage, clock=clock)
 
 
 # --------------------------------------------------------------------------- table rows
@@ -295,21 +345,36 @@ def _actor(action: ContainmentAction) -> str:
 
 
 def audit_rows(entries: Sequence[AuditEntry]) -> list[dict[str, object]]:
-    """Return one audit-history table row per stored entry, in storage order."""
-    return [
-        {
+    """Return one audit-history table row per stored entry, in storage order.
+
+    Each row's keys follow ``AUDIT_COLUMNS``.
+    """
+    rows: list[dict[str, object]] = []
+    for entry in entries:
+        action = entry.action
+        values: dict[str, object] = {
             "Sequence": entry.sequence,
-            "Action ID": entry.action.action_id,
-            "Action type": entry.action.action_type.value,
-            "Status": entry.action.status.value,
-            "Actor": _actor(entry.action),
-            "Executed at (UTC)": (
-                format_utc(entry.action.executed_at) if entry.action.executed_at else "-"
-            ),
-            "Outcome": entry.action.outcome or "-",
+            "Status": action.status.value,
+            "Action ID": action.action_id,
+            "Action type": action.action_type.value,
+            "Actor": _actor(action),
+            "Executed at (UTC)": format_utc(action.executed_at) if action.executed_at else "-",
+            "Outcome": action.outcome or "-",
         }
-        for entry in entries
-    ]
+        rows.append({column: values[column] for column in AUDIT_COLUMNS})
+    return rows
+
+
+def incident_export(
+    frame: ReplayFrame, incident_id: str, entries: Sequence[AuditEntry] | None
+) -> str:
+    """Return the "Export incident JSON" text for the frame's Prefix_Result.
+
+    The export uses ``frame.analysis``, so its severity, evidence and
+    recommendations match what is on screen at the frame's cursor.
+    """
+    audit = [entry.as_json() for entry in entries or ()]
+    return export_incident(frame.analysis, incident_id, audit)
 
 
 # --------------------------------------------------------------------------- rendering
@@ -393,12 +458,11 @@ def _render_action_card(
     action: ContainmentAction,
     *,
     state: SessionState,
-    result: PipelineResult,
-    incident: CorrelatedIncident,
+    frame: ReplayFrame,
     storage: SQLiteStorage,
     clock: Clock,
-    executed_at: datetime | None,
 ) -> None:
+    executed_at = frame.replay_time
     status = action_status(state, action)
     last = state.get(LAST_SIMULATION_KEY)
     last_record = last if isinstance(last, SimulationRecord) else None
@@ -407,26 +471,25 @@ def _render_action_card(
         if status != ActionStatus.PROPOSED:
             return
         ready = bool(_operator(state))
-        approve_col, reject_col = st.columns(2)
+        approve_col, reject_col = st.columns(list(ACTION_BUTTON_COLUMNS))
         approve_col.button(
-            "Approve and simulate",
+            APPROVE_LABEL,
             key=f"approve-{action.action_id}",
             type="primary",
-            help=(
-                f"{SIMULATION_ONLY}: records your approval, then rehearses this step in the "
-                f"in-app model at the replay time. {_NO_HOST_CHANGE}"
-            ),
+            help=APPROVE_HELP,
             on_click=_on_approve,
-            args=(result, incident, action, storage, clock, executed_at),
+            args=(frame, action, storage, clock),
             disabled=not ready or executed_at is None,
+            width="stretch",
         )
         reject_col.button(
-            "Reject",
+            REJECT_LABEL,
             key=f"reject-{action.action_id}",
-            help=f"{SIMULATION_ONLY}: records a rejection. Nothing is rehearsed.",
+            help=REJECT_HELP,
             on_click=_on_reject,
-            args=(incident, action, storage, clock),
+            args=(frame, action, storage, clock),
             disabled=not ready,
+            width="stretch",
         )
 
 
@@ -469,12 +532,11 @@ def _render_audit_history(storage: SQLiteStorage, incident_id: str) -> list[Audi
 
 
 def _render_export(
-    result: PipelineResult, incident_id: str, entries: Sequence[AuditEntry] | None
+    frame: ReplayFrame, incident_id: str, entries: Sequence[AuditEntry] | None
 ) -> None:
-    audit = [entry.as_json() for entry in entries or ()]
     st.download_button(
         "Export incident JSON",
-        data=export_incident(result, incident_id, audit),
+        data=incident_export(frame, incident_id, entries),
         file_name=f"{incident_id}.json",
         mime="application/json",
         key=f"sg_export_{incident_id}",
@@ -499,7 +561,7 @@ def render_playbook(
 
     Draws its own bordered panel (key ``sg_panel_playbook``). With no record it
     shows "No containment recommended". Otherwise it shows the operator input,
-    one card per recommended action with "Approve and simulate" and "Reject"
+    one card per recommended action with "Approve & simulate" and "Reject"
     buttons while the action is proposed, the before/after table of the latest
     Simulation_Record, the audit history from ``storage`` and the
     "Export incident JSON" download.
@@ -524,7 +586,7 @@ def render_playbook(
             _render_no_recommendation(view)
             return
 
-        actions = result.recommendations_for(incident.incident_id)
+        actions = view.recommendations_for(incident.incident_id)
         st.text_input(
             "Operator",
             key=OPERATOR_KEY,
@@ -549,11 +611,9 @@ def render_playbook(
                         index,
                         actions[index],
                         state=state,
-                        result=result,
-                        incident=incident,
+                        frame=view,
                         storage=storage,
                         clock=clock,
-                        executed_at=replay_time,
                     )
 
         simulation_col, audit_col = st.columns([2, 3])
@@ -561,4 +621,4 @@ def render_playbook(
             _render_latest_simulation(state)
         with audit_col:
             entries = _render_audit_history(storage, incident.incident_id)
-        _render_export(result, incident.incident_id, entries)
+        _render_export(view, incident.incident_id, entries)

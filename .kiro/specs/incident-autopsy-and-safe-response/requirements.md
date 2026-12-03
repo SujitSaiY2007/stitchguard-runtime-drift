@@ -17,6 +17,8 @@ It adds six parts, in this order:
 
 Correlation is a hypothesis. No output of this feature states or implies that one event caused another. Every containment action is an application-level rehearsal and never touches the host.
 
+A later polish pass adds live escalation (Requirement 14): each Replay_Frame is computed from the Prefix_Result of the revealed events, so the cascade grows from an isolated signal to a HIGH and then a CRITICAL incident while the operator steps. The same pass tunes the Cascade_Fixture so that escalation is visible, and amends the timeline, evidence panel, playbook and default-scenario criteria in Requirements 7 to 11 and 13. The correlation engine and `core/event_schema.py` stay unchanged.
+
 ## Glossary
 
 - **Correlation_Report**: the `CorrelationReport` returned by `correlate_events` in `core/correlation_engine.py`.
@@ -30,7 +32,8 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 - **Dominant_Process**: the `process_id` with the most evidence events among the events of the Dominant_Service, with ties broken by ascending alphabetical order.
 - **Sequence_Step**: one entry of the probable sequence: an event type, the ID and timestamp of its first event in the group, and its offset in seconds from the previous step.
 - **Cross_Lane_Link**: a `TimeDelta` of a Correlation_Result whose two events have different event types, tagged with the `group_id` it belongs to. The UI draws it as a Suture.
-- **Suture**: a dashed line in the Autopsy timeline that joins the two events of a Cross_Lane_Link and is labelled with Δt. A Suture is drawn as soon as both of its events are revealed.
+- **Suture**: a 3-pixel dashed `#00FF66` line with Stitch_Markers in the Autopsy timeline that joins the two events of a Cross_Lane_Link of the Replay_Frame's Prefix_Result and is labelled with Δt. A Suture appears on the first frame whose Prefix_Result holds its Cross_Lane_Link.
+- **Stitch_Marker**: a small thin-cross marker (Plotly symbol `x-thin`) drawn along a Suture. It differs from the `x` symbol of critical-alert event markers.
 - **Isolated_Signal_Text**: the finding explanation `"Isolated signal: {n} source ({sources}), no corroborating {missing} evidence. Not escalated."`, where `missing` lists the event types among process, network and heartbeat that are absent from the finding, joined with " or ". For example: "Isolated signal: 1 source (network-collector), no corroborating process or heartbeat evidence. Not escalated."
 - **Forbidden_Wording**: any case-insensitive whole-word match of "cause", "caused", "causes" or "causing", or the phrase "root cause". The word "because" is not Forbidden_Wording.
 - **Policy_Rule**: one row of the policy rule table: `rule_id`, the severities it applies to, the event types it requires, the `ActionType` it recommends and a one-line rationale.
@@ -41,7 +44,12 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 - **Host_API**: any module or call that can reach the operating system, processes, files, network or shell, including `subprocess`, `os`, `os.system`, `os.kill`, `signal`, `socket`, `shutil`, `ctypes`, `multiprocessing`, `importlib`, and the built-ins `__import__`, `eval`, `exec`, `compile` and `open`.
 - **Storage**: the `SQLiteStorage` class in `database/storage.py`.
 - **Pipeline**: the `run_scenario` function in `core/pipeline.py` and the `PipelineResult` it returns.
-- **Replay_Frame**: the view of a PipelineResult after the first N events in file order have been revealed.
+- **Replay_Frame**: the view of a scenario after the first N events in file order have been revealed. Its alerts, Incident_Records, Isolated_Findings, recommendations, initial Simulated_Environment and Sutures come from the Prefix_Result of those N events. Only the Scenario_Time_Span comes from unrevealed events.
+- **Prefix_Result**: the PipelineResult of running the analysis steps of the Pipeline (alert derivation, correlation, incident construction, recommendation and initial environment) on the first N events of a scenario in file order, as if the file ended after event N.
+- **Scenario_Time_Span**: the earliest and latest event timestamps of the whole scenario. It fixes the timeline x-axis.
+- **Cascade_Fixture**: the file `scenarios/cascading_failure.jsonl`.
+- **Incident_Offset**: the time from an Incident's `start_time` to a Sequence_Step's `first_seen`, shown as "T+S s".
+- **Session_Simulations**: the `simulated` actions recorded in the current Streamlit session, in the order they were simulated. The session action statuses (by `action_id`) are kept next to them.
 - **Step_Function**: the pure function `next_cursor(command, cursor, total)` in `ui/replay_controls.py`, used by the Step button and by Auto_Play.
 - **Auto_Play**: a UI-layer toggle that, about every 0.6 seconds, advances the cursor by calling the Step_Function, and stops when all events are revealed.
 - **Replay_Time**: the latest event timestamp among the revealed events of a Replay_Frame (event time, UTC).
@@ -169,12 +177,12 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 3. IF the scenario file is missing or unreadable, THEN THE Pipeline SHALL return a PipelineResult that holds the file-level issue and empty results, without raising.
 4. WHEN a scenario has malformed lines or invalid metric values, THE Pipeline SHALL keep them visible through `issues` and `report.invalid_events` and SHALL analyse the remaining valid events.
 5. THE Pipeline SHALL return equal PipelineResults for repeated runs of the same file.
-6. THE PipelineResult SHALL provide a Replay_Frame for a cursor N, clamped to `0..len(events)`, that holds the first N events in file order, the alerts whose events are all revealed, the Incident_Records and Isolated_Findings whose events are all revealed, and the Replay_Time.
-7. THE Replay_Frame SHALL hold every Cross_Lane_Link of every Incident_Record and Isolated_Finding whose two events are both revealed, even when the record itself is not yet fully revealed, ordered by the later event's `(timestamp, event_id)`.
+6. THE PipelineResult SHALL provide a Replay_Frame for a cursor N, clamped to `0..len(events)`, that holds the first N events in file order, the Prefix_Result of those N events with its alerts, Incident_Records, Isolated_Findings, recommendations and initial Simulated_Environment, the Replay_Time and the Scenario_Time_Span.
+7. THE Replay_Frame SHALL hold as Sutures every Cross_Lane_Link of every Incident_Record and Isolated_Finding of its Prefix_Result, ordered by the later event's `(timestamp, event_id)`.
 8. THE PipelineResult SHALL provide lookups of an Incident_Record and of its recommendations by `incident_id`.
 9. THE Pipeline SHALL provide an incident export that returns deterministic JSON text (sorted keys) holding the Incident, its Correlation_Result, its evidence events, its alerts, its recommendations, any supplied audit entries and the note "correlated, not proven".
 10. WHEN `normal_runtime.jsonl` runs, THE Pipeline SHALL return 15 events, no alerts, no Incidents, no Isolated_Findings and no recommendations.
-11. WHEN `cascading_failure.jsonl` runs, THE Pipeline SHALL return 20 events and exactly one CRITICAL Incident whose evidence covers process, network and heartbeat events, whose Sequence_Steps are ordered process, network, heartbeat, and whose recommendations are `preserve_evidence`, `pause_ingestion` and `isolate_service`.
+11. WHEN `cascading_failure.jsonl` runs, THE Pipeline SHALL return 20 events, 40 alerts (the 26 process and network alerts all WARNING, and 5 of the 14 heartbeat alerts CRITICAL) and exactly one CRITICAL Incident `INC-cascade-proc-01-20261201T100000Z` with 20 evidence events covering process, network and heartbeat events, whose Sequence_Steps are ordered process, network, heartbeat, and whose recommendations are `preserve_evidence`, `pause_ingestion` and `isolate_service`.
 12. WHEN `isolated_anomaly.jsonl` runs, THE Pipeline SHALL return 15 events, no Incidents, no recommendations and exactly one Isolated_Finding, with severity WARNING and event IDs `("isolated-net-03",)`.
 13. THE Pipeline SHALL NOT import Streamlit, Plotly or the Storage.
 
@@ -187,7 +195,7 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 1. THE Autopsy_UI SHALL obtain analysis results only from `run_scenario` and SHALL NOT import `core.baseline_detector`, `core.sliding_window`, `correlate_events`, `build_incidents` or the recommendation function.
 2. THE Autopsy_UI SHALL render a header with the product name, a REPLAY mode badge, a scenario select listing the three scenarios, a per-source status for process, network and heartbeat, and a "SIMULATION ONLY" banner.
 3. THE Autopsy_UI SHALL provide Step, Reveal all and Reset buttons and an Auto_Play toggle, with the cursor in `st.session_state`: Step reveals the next event, Reveal all reveals all remaining events, and Reset reveals none. Each button changes the cursor only through the Step_Function.
-4. WHEN the selected scenario changes, THE Autopsy_UI SHALL set the cursor to reveal all events, turn Auto_Play off, and reset the Simulated_Environment to the scenario's initial environment.
+4. WHEN the selected scenario changes, THE Autopsy_UI SHALL set the cursor to reveal all events, turn Auto_Play off, and clear the Session_Simulations, the session action statuses and the latest Simulation_Record, so that the Simulated_Environment equals the scenario's initial environment.
 5. THE Autopsy_UI SHALL show the cursor position as "event N of M" and the Replay_Time in UTC, SHALL disable Step, Reveal all and Auto_Play when all events are revealed, and SHALL disable Reset when none are.
 6. WHILE Auto_Play is on, THE Autopsy_UI SHALL advance the cursor about every 0.6 seconds from a `st.fragment(run_every=...)` in the UI layer by calling the Step_Function with the step command, SHALL rerun the whole page after each advance, and SHALL turn Auto_Play off once all events are revealed.
 7. THE sequence of Replay_Frames shown during Auto_Play SHALL equal the sequence shown by pressing Step repeatedly from the same cursor.
@@ -195,9 +203,10 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 9. THE `core/`, `adapters/` and `database/` modules SHALL contain no timers, sleeps or background threads, and THE `.kiro/steering/architecture.md` document SHALL state that timers are allowed only in the UI layer and only to drive the Step_Function.
 10. THE Autopsy_UI SHALL show a KPI row for the current Replay_Frame: events received, sources represented, active alerts, incidents and isolated signals.
 11. THE Autopsy_UI SHALL show a live event stream on the left with the source, UTC timestamp, event ID, host, service and process IDs, measurements and an alert badge for each revealed event.
-12. THE Autopsy_UI SHALL arrange the Autopsy tab as event stream on the left, Autopsy timeline in the centre, evidence panel on the right and playbook below, and SHALL keep "Event records" and "Data quality" tabs, the data-quality tab also listing late events, conflicts and invalid events from the Correlation_Report.
+12. THE Autopsy_UI SHALL arrange the Autopsy tab as event stream on the left, Autopsy timeline in the centre and evidence panel on the right, in column ratios 1 : 2 : 1.3, with the playbook below, and SHALL keep "Event records" and "Data quality" tabs, the data-quality tab also listing late events, conflicts and invalid events from the Correlation_Report.
 13. THE Autopsy_UI SHALL use the `ui-design.md` tokens (background `#0B0B0F`, surface `#14141C`, 2px borders, hard offset shadows, monospace for IDs, timestamps and values, amber `#FFB020`, orange `#FF6B35`, red `#FF3B4F`, green `#00FF66`) through CSS scoped to `sg-` class names.
 14. WHEN a scenario has no valid events or has replay issues, THE Autopsy_UI SHALL show an empty or degraded state message instead of failing.
+15. WHEN a session starts, THE Autopsy_UI SHALL select "Cascading Failure" in the scenario select and reveal all of its events, so that Reset followed by Auto_Play replays the escalation.
 
 ### Requirement 9: Autopsy timeline
 
@@ -207,11 +216,14 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 1. THE Autopsy_UI SHALL render the Autopsy timeline as a Plotly figure with three swimlanes in the fixed order process, network, heartbeat, all present even when a lane is empty, and UTC event time on the x-axis.
 2. THE Autopsy timeline SHALL show one marker per revealed event, coloured green for no alert, amber for a warning alert and red for a critical alert, and SHALL also distinguish these by marker symbol and legend text.
-3. THE Autopsy timeline SHALL draw each Cross_Lane_Link held by the Replay_Frame as a dashed Suture between the two event markers, labelled "Δt +S s" where S is `delta_seconds` with one decimal, so that during playback a Suture appears on the frame that reveals the second of its two events, before the Incident card appears.
+3. THE Autopsy timeline SHALL draw each Cross_Lane_Link held by the Replay_Frame as a dashed Suture between the two event markers, labelled "Δt +S s" where S is `delta_seconds` with one decimal, so that during playback a Suture appears on the first frame whose Prefix_Result holds its Cross_Lane_Link.
 4. THE Autopsy timeline SHALL draw no Suture between events that are not in the same Correlation_Result.
 5. THE Autopsy timeline SHALL show the event ID, UTC timestamp, entity IDs, measurements and alert IDs on hover, label both axes with units, and carry the caption "Sutures show correlated evidence, not proven causation."
 6. THE Autopsy timeline figure SHALL be built by a function that takes a Replay_Frame and returns a Plotly figure without calling Streamlit.
 7. WHEN no events are revealed, THE Autopsy_UI SHALL show an empty-state message instead of the figure.
+8. THE Autopsy timeline figure SHALL be 460 pixels tall and SHALL fix its x-axis range to the Scenario_Time_Span with 2 seconds of padding at each end, so that the axis keeps its range while the cursor moves.
+9. THE Autopsy timeline SHALL draw each Suture as a 3-pixel dashed `#00FF66` line with four Stitch_Markers at 20%, 40%, 60% and 80% of its length.
+10. THE Autopsy timeline SHALL show each Δt label in a monospace font of size 15.
 
 ### Requirement 10: Evidence panel
 
@@ -219,11 +231,13 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 #### Acceptance Criteria
 
-1. WHEN at least one Incident_Record is revealed, THE Autopsy_UI SHALL show an evidence panel with an incident selector, a severity badge with text and colour, `incident_id`, title, window, shared keys, rule IDs, explanations, the Cross_Lane_Links with Δt, and an alert table with alert ID, rule ID, observed value, baseline value and severity.
+1. WHEN at least one Incident_Record is revealed, THE Autopsy_UI SHALL show an evidence panel with an incident selector, a severity badge with text and colour, `incident_id`, title, window, shared keys, rule IDs, explanations, the Cross_Lane_Links with Δt, and an expander titled "Alerts (N)", collapsed by default, that holds an alert table with alert ID, rule ID, observed value, baseline value and severity, where N is the number of alerts of the selected Incident_Record in the Replay_Frame (40 for the full cascade).
 2. THE evidence panel SHALL show the visible note "CORRELATED, NOT PROVEN: shared keys and timing show a candidate relationship, not proof of origin."
 3. WHEN only Isolated_Findings are revealed, THE Autopsy_UI SHALL show an amber card titled "ISOLATED SIGNAL, NOT ESCALATED" with the finding event IDs, rule IDs and Isolated_Signal_Text, and SHALL show no incident card, no Correlation_Result explanations and no "CORRELATED, NOT PROVEN" note.
 4. WHEN no Incident_Record or Isolated_Finding is revealed, THE Autopsy_UI SHALL show a green "No correlated incident" card that states the cursor position.
 5. THE Autopsy_UI SHALL never display "Root Cause Confirmed" or any Forbidden_Wording.
+6. THE evidence panel SHALL show each Sequence_Step of the probable sequence with its Incident_Offset as "T+S s", where S is in seconds rounded to one decimal with a trailing ".0" dropped (for the full cascade: T+0 s, T+17 s, T+34 s), computed in the UI from `first_seen` minus the Incident `start_time`.
+7. THE `SequenceStep` model SHALL keep `offset_seconds` as the offset from the previous step.
 
 ### Requirement 11: Playbook panel
 
@@ -232,15 +246,15 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 #### Acceptance Criteria
 
 1. WHEN an Incident_Record is selected, THE Autopsy_UI SHALL show each recommended action with its action type, Policy_Rule ID, rationale, status and a "SIMULATION ONLY" label.
-2. THE Autopsy_UI SHALL show an operator name input with the default "local-operator", and an "Approve and simulate" button and a "Reject" button for each `proposed` action.
-3. WHEN "Approve and simulate" is clicked, THE Autopsy_UI SHALL call the approve-and-simulate operation with the current Simulated_Environment, the Replay_Time as execution time and the UTC wall clock as decision time, save the Incident, record the approved action and the simulated action with before and after state, and only then store the new Simulated_Environment in `st.session_state`.
+2. THE Autopsy_UI SHALL show an operator name input with the default "local-operator", and an "Approve & simulate" button and a "Reject" button for each `proposed` action.
+3. WHEN "Approve & simulate" is clicked, THE Autopsy_UI SHALL call the approve-and-simulate operation with the current Simulated_Environment (14.11), the Replay_Time as execution time and the UTC wall clock as decision time, save the Prefix_Result Incident, record the approved action and the simulated action with before and after state, and only then add the simulated action to the Session_Simulations and update the session action status in `st.session_state`.
 4. WHEN "Reject" is clicked, THE Autopsy_UI SHALL apply a rejecting Approval_Decision, save the Incident and record the rejected action, and SHALL leave the Simulated_Environment unchanged.
 5. THE Autopsy_UI SHALL simulate only inside a button click handler, so that a rerun without a click never simulates.
 6. WHEN an action has been simulated or rejected in the session, THE Autopsy_UI SHALL show its final status instead of its buttons.
 7. THE Autopsy_UI SHALL show a before-and-after table of the target service state, ingestion flag and evidence flag for the latest Simulation_Record.
-8. THE Autopsy_UI SHALL show an audit history table from Storage for the selected Incident with sequence, action ID, action type, status, actor, execution time and outcome.
-9. THE Autopsy_UI SHALL offer an "Export incident JSON" download of the Pipeline incident export, including the audit history, named `{incident_id}.json`.
-10. IF a Storage operation fails, THEN THE Autopsy_UI SHALL show the error and SHALL leave the Simulated_Environment unchanged.
+8. THE Autopsy_UI SHALL show an audit history table from Storage for the selected Incident with the columns sequence, status, action ID, action type, actor, execution time and outcome, in that order, so that the `approved` and `simulated` rows of one approval are told apart next to their sequence numbers.
+9. THE Autopsy_UI SHALL offer an "Export incident JSON" download of the Pipeline incident export for the Replay_Frame's Prefix_Result, including the audit history, named `{incident_id}.json`.
+10. IF a Storage operation fails, THEN THE Autopsy_UI SHALL show the error and SHALL leave the Session_Simulations, the session action statuses and therefore the Simulated_Environment unchanged.
 
 ### Requirement 12: MCP server (droppable)
 
@@ -277,6 +291,34 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 7. THE test suite SHALL include a static test that the UI and `app.py` do not import detection, correlation or incident-construction functions, and that `core/`, `adapters/` and `database/` import no `time`, `sched` or `asyncio` module and call no `sleep`, with `threading` allowed only in `database/storage.py` for `threading.Lock`.
 8. THE test suite SHALL include a unit test that the `isolated_anomaly.jsonl` finding explanation equals "Isolated signal: 1 source (network-collector), no corroborating process or heartbeat evidence. Not escalated." and contains no "correlated" wording.
 9. THE test suite SHALL include unit tests showing that a two-service incident takes the service with more evidence events as `service_id`, that a tie takes the alphabetically first service, and that the explanation names both services.
-10. THE test suite SHALL include unit tests showing that the Auto_Play tick sequence equals repeated Step calls and stops at the end, and that for `cascading_failure.jsonl` the frame at cursor 7 holds one Suture and no Incident, the frame at cursor 14 holds two Sutures and no Incident, and the frame at cursor 20 holds two Sutures and the Incident.
+10. THE test suite SHALL include unit tests showing that the Auto_Play tick sequence equals repeated Step calls and stops at the end, and that for `cascading_failure.jsonl` the frame at cursor 6 holds no Suture, a WARNING Isolated_Finding and no Incident, the frame at cursor 7 holds one Suture and a HIGH Incident, the frame at cursor 14 holds two Sutures and a CRITICAL Incident, and the frame at cursor 20 holds two Sutures and the CRITICAL Incident.
 11. WHEN the MCP requirement is implemented, THE test suite SHALL include tests that call each MCP tool and assert its output and its unknown-input errors, and a test that loads `stitchguard_mcp.py` by absolute path with `runpy.run_path` and finds the four tools registered.
-12. THE existing tests SHALL keep passing, and `ruff check .` and `pytest -q` SHALL pass in CI.
+12. THE existing tests SHALL keep passing, and `ruff check .` and `pytest -q` SHALL pass in CI. Tests that encode the replaced reveal rule (records filtered from the full-scenario result) or the old Cascade_Fixture alert severities SHALL be rewritten to the criteria of Requirement 14.
+13. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that for generated event sequences and every cursor N, the Replay_Frame at N holds the same alerts, Incident_Records, Isolated_Findings and Sutures as a fresh Pipeline analysis of the first N events.
+14. THE test suite SHALL include unit tests of the Cascade_Fixture facts: every process and network alert is WARNING, the heartbeat metric values are unchanged, and the frame severity is WARNING finding for cursors 1 to 6, HIGH Incident for 7 to 13 and CRITICAL Incident for 14 to 20, with a stable `incident_id`.
+15. THE test suite SHALL include unit or `AppTest` tests for the timeline height, fixed x-axis range, Suture width, colour and Stitch_Markers, the Δt label font size, the T+ offsets, the "Alerts (N)" expander, the "Approve & simulate" label, the audit-history column order, Reset clearing the Session_Simulations, approvals persisting across escalation, and the default "Cascading Failure" selection.
+
+### Requirement 14: Live escalation during replay
+
+**User Story:** As an incident responder, I want each replay step to show the analysis of only the events revealed so far, so that I can watch a single-source signal grow into a HIGH and then a CRITICAL incident.
+
+#### Acceptance Criteria
+
+1. WHEN a Replay_Frame for cursor N is requested, THE Pipeline SHALL compute its Prefix_Result by running alert derivation, `correlate_events`, the Incident_Builder, recommendations and the initial Simulated_Environment on the first N events in file order, with the correlation window of the full run.
+2. THE Pipeline SHALL take only the Scenario_Time_Span from events after the cursor.
+3. THE Pipeline SHALL return equal Replay_Frames for equal events and cursors, SHALL read no clock, and SHALL hold no cache or other module-level mutable state for frames.
+4. THE Autopsy_UI SHALL cache each Replay_Frame per scenario path and cursor with `st.cache_data`.
+5. THE Autopsy_UI SHALL render the KPI row, event stream, Autopsy timeline, evidence panel and playbook of one script run from the same Replay_Frame.
+6. THE Cascade_Fixture SHALL hold process events with `cpu_pct` from 60 to 84 and `spawn_count` from 5 to 9, and network events with `connection_count` from 20 to 39 and `bytes_out` from 250000 to 799999, so that under `DEFAULT_BASELINE_RULES` each process and network event raises two WARNING alerts and no CRITICAL alert.
+7. THE Cascade_Fixture SHALL keep its 20 event IDs, file order, timestamps, entity keys and heartbeat metric values unchanged.
+8. WHILE the Cascade_Fixture cursor is from 1 to 6, THE Pipeline SHALL return a Replay_Frame holding exactly one Isolated_Finding `FND-cascade-proc-01-20261201T100000Z`, no Incident_Record and no recommendation.
+9. WHILE the Cascade_Fixture cursor is from 7 to 13, THE Pipeline SHALL return a Replay_Frame holding exactly one HIGH Incident `INC-cascade-proc-01-20261201T100000Z`, no Isolated_Finding, and the recommendations `preserve_evidence` and `pause_ingestion`.
+10. WHILE the Cascade_Fixture cursor is from 14 to 20, THE Pipeline SHALL return a Replay_Frame holding exactly one CRITICAL Incident `INC-cascade-proc-01-20261201T100000Z`, no Isolated_Finding, and the recommendations `preserve_evidence`, `pause_ingestion` and `isolate_service`.
+11. THE Autopsy_UI SHALL use as the current Simulated_Environment the Replay_Frame's initial Simulated_Environment with the effects of the Session_Simulations re-applied in simulation order.
+12. THE Policy_Engine SHALL provide a pure operation that re-applies the effects of a sequence of `simulated` actions to a Simulated_Environment with the effect table of 4.8, and that leaves the environment unchanged for an action whose target entry is absent.
+13. IF the re-apply operation receives an action whose status is not `simulated`, THEN THE Policy_Engine SHALL raise the approval-required error naming the `action_id`.
+14. WHEN an Incident escalates between Replay_Frames, THE Autopsy_UI SHALL keep each session action status by `action_id`, so that an action simulated or rejected while the Incident is HIGH shows its final status without buttons after the Incident becomes CRITICAL, and only actions first recommended at the new severity show as `proposed`.
+15. WHEN Reset is pressed, THE Autopsy_UI SHALL clear the Session_Simulations, the session action statuses and the latest Simulation_Record, and SHALL keep every Storage audit row.
+16. WHEN an action is approved or rejected, THE Autopsy_UI SHALL save the Incident as it stands in the current Prefix_Result, so that a later decision on the escalated Incident replaces the stored Incident JSON while earlier audit rows stay.
+17. WHILE the `isolated_anomaly.jsonl` cursor is from 8 to 15, THE Pipeline SHALL return a Replay_Frame holding exactly one Isolated_Finding `FND-isolated-net-03-20261201T100028Z` and no Incident_Record, and below cursor 8 no Isolated_Finding.
+18. THE MCP_Server SHALL keep reporting full-scenario results only, through `run_scenario`.

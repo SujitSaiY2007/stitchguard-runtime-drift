@@ -1,14 +1,21 @@
 """Scenario pipeline: one call from a JSONL file to everything the UI shows.
 
-``run_scenario`` replays a scenario, derives drift alerts, correlates events,
-builds incidents and isolated findings, recommends simulation-only actions for
-incidents and builds the initial Simulated_Environment. ``PipelineResult.frame``
-then filters that single, deterministic analysis to the first N events in file
-order, so the UI never runs detection or correlation itself.
+``run_scenario`` replays a scenario and hands the events to ``analyse_events``,
+which derives drift alerts, correlates events, builds incidents and isolated
+findings, recommends simulation-only actions for incidents and builds the
+initial Simulated_Environment.
 
-The module reads no clock, starts no timers and touches the file system only
-through ``replay_jsonl``. It does not import Streamlit, Plotly or the storage
-layer; audit entries reach ``export_incident`` as plain JSON-safe mappings.
+``PipelineResult.frame(N)`` runs ``analyse_events`` again on the first N events
+in file order (the Prefix_Result), as if the file ended after event N. Alerts,
+records, recommendations, the initial environment and sutures of a frame all
+come from that prefix run, so an incident escalates while the operator steps.
+Only the Scenario_Time_Span is read from events after the cursor. The UI never
+runs detection or correlation itself.
+
+The module reads no clock, starts no timers, keeps no cache or other
+module-level mutable state, and touches the file system only through
+``replay_jsonl``. It does not import Streamlit, Plotly or the storage layer;
+audit entries reach ``export_incident`` as plain JSON-safe mappings.
 """
 
 from __future__ import annotations
@@ -45,6 +52,7 @@ __all__ = [
     "AlertLevel",
     "PipelineResult",
     "ReplayFrame",
+    "analyse_events",
     "export_incident",
     "run_scenario",
 ]
@@ -66,10 +74,13 @@ def _first_seen(events: Sequence[NormalizedEvent]) -> dict[str, NormalizedEvent]
 class ReplayFrame:
     """The analysis as seen after the first ``cursor`` events in file order.
 
-    Alerts, incidents and findings appear only once all of their events are
-    revealed. ``sutures`` holds every cross-lane link whose two events are
-    revealed, even when the record that owns it is still incomplete, ordered by
-    the later event's ``(timestamp, event_id)``.
+    ``analysis`` is the Prefix_Result: ``analyse_events`` run on the revealed
+    events only, as if the file ended after event ``cursor``. ``alerts``,
+    ``incidents``, ``findings``, ``recommendations`` and ``initial_environment``
+    are read from it, so a record shows the severity its revealed evidence
+    supports. ``sutures`` holds every cross-lane link of the Prefix_Result's
+    incidents and findings, ordered by the later event's ``(timestamp,
+    event_id)``. ``time_span`` is the only value taken from unrevealed events.
     """
 
     cursor: int
@@ -81,6 +92,36 @@ class ReplayFrame:
     sutures: tuple[CrossLaneLink, ...]
     replay_time: datetime | None
     """Latest revealed event timestamp (event time, UTC); ``None`` at cursor 0."""
+    analysis: PipelineResult
+    """The Prefix_Result of ``events``."""
+    time_span: tuple[datetime, datetime] | None
+    """Scenario_Time_Span: earliest and latest timestamps of the whole scenario."""
+
+    @property
+    def recommendations(self) -> tuple[ContainmentAction, ...]:
+        """Proposed actions of the Prefix_Result, in incident order."""
+        return self.analysis.recommendations
+
+    @property
+    def initial_environment(self) -> SimulatedEnvironment:
+        """Initial Simulated_Environment of the Prefix_Result."""
+        return self.analysis.initial_environment
+
+    def incident(self, incident_id: str) -> IncidentRecord:
+        """Return the Prefix_Result's Incident_Record with ``incident_id``.
+
+        Raises:
+            LookupError: No incident in this frame has that ID.
+        """
+        return self.analysis.incident(incident_id)
+
+    def recommendations_for(self, incident_id: str) -> tuple[ContainmentAction, ...]:
+        """Return the Prefix_Result's proposed actions for one incident.
+
+        Raises:
+            LookupError: No incident in this frame has that ID.
+        """
+        return self.analysis.recommendations_for(incident_id)
 
     def alert_level(self, event_id: str) -> AlertLevel:
         """Return the strongest revealed alert level for one event.
@@ -113,6 +154,8 @@ class PipelineResult:
     the detector alerts for valid first-seen events, sorted by
     ``(created_at, alert_id)``. ``recommendations`` are proposed simulation-only
     actions for incidents only, concatenated in incident order.
+    ``window_seconds`` is the correlation window of this run; ``frame`` reuses it
+    for every prefix run.
     """
 
     source_name: str
@@ -125,37 +168,34 @@ class PipelineResult:
     findings: tuple[IsolatedFinding, ...]
     recommendations: tuple[ContainmentAction, ...]
     initial_environment: SimulatedEnvironment
+    window_seconds: int = CORRELATION_WINDOW_SECONDS
 
     def frame(self, cursor: int) -> ReplayFrame:
         """Return the Replay_Frame after revealing the first ``cursor`` events.
 
         ``cursor`` is clamped to ``0..len(events)``. Events are revealed in file
-        order. A record or alert is kept only when all of its events are revealed;
-        a suture is kept when both of its events are revealed.
+        order, and the frame's analysis is a fresh ``analyse_events`` run on
+        those events alone (the Prefix_Result, with no file issues and
+        ``records_seen`` equal to the cursor). Only ``time_span`` comes from the
+        whole scenario. The call is pure and uncached; equal inputs give equal
+        frames.
         """
         total = len(self.events)
         clamped = max(0, min(cursor, total))
         revealed_events = self.events[:clamped]
-        revealed = {event.event_id for event in revealed_events}
-
-        alerts = tuple(
-            alert for alert in self.alerts if revealed.issuperset(alert.event_ids)
-        )
-        incidents = tuple(
-            record
-            for record in self.incidents
-            if revealed.issuperset(record.incident.evidence_event_ids)
-        )
-        findings = tuple(
-            finding for finding in self.findings if revealed.issuperset(finding.event_ids)
+        analysis = analyse_events(
+            revealed_events,
+            source_name=self.source_name,
+            issues=(),
+            records_seen=clamped,
+            window_seconds=self.window_seconds,
         )
 
-        lookup = _first_seen(self.events)
+        lookup = _first_seen(revealed_events)
         links = [
             link
-            for owner in (*self.incidents, *self.findings)
+            for owner in (*analysis.incidents, *analysis.findings)
             for link in owner.cross_lane_links
-            if link.earlier_event_id in revealed and link.later_event_id in revealed
         ]
         sutures = tuple(
             sorted(
@@ -172,15 +212,25 @@ class PipelineResult:
         replay_time = (
             max(event.timestamp for event in revealed_events) if revealed_events else None
         )
+        time_span = (
+            (
+                min(event.timestamp for event in self.events),
+                max(event.timestamp for event in self.events),
+            )
+            if self.events
+            else None
+        )
         return ReplayFrame(
             cursor=clamped,
             total=total,
             events=revealed_events,
-            alerts=alerts,
-            incidents=incidents,
-            findings=findings,
+            alerts=analysis.alerts,
+            incidents=analysis.incidents,
+            findings=analysis.findings,
             sutures=sutures,
             replay_time=replay_time,
+            analysis=analysis,
+            time_span=time_span,
         )
 
     def incident(self, incident_id: str) -> IncidentRecord:
@@ -211,10 +261,8 @@ def run_scenario(
 ) -> PipelineResult:
     """Replay one scenario file and return every analysis result.
 
-    Steps: ``replay_jsonl`` → ``correlate_events`` → ``detect_drift`` for each
-    valid first-seen event → ``build_incidents`` → ``recommend_actions`` for each
-    incident record → ``initial_environment``. Isolated findings never receive
-    recommendations.
+    Steps: ``replay_jsonl``, then ``analyse_events`` on the replayed events with
+    the replay's source name, issues and ``records_seen``.
 
     A missing or unreadable file does not raise: the result holds the file-level
     issue and empty outputs. Malformed lines stay in ``issues`` and events with
@@ -229,14 +277,48 @@ def run_scenario(
         A frozen ``PipelineResult``. Repeated runs on the same file are equal.
     """
     replay = replay_jsonl(Path(path))
-    report = correlate_events(replay.events, window_seconds=window_seconds)
+    return analyse_events(
+        replay.events,
+        source_name=replay.source_name,
+        issues=replay.issues,
+        records_seen=replay.records_seen,
+        window_seconds=window_seconds,
+    )
+
+
+def analyse_events(
+    events: Sequence[NormalizedEvent],
+    *,
+    source_name: str,
+    issues: Sequence[ReplayIssue] = (),
+    records_seen: int | None = None,
+    window_seconds: int = CORRELATION_WINDOW_SECONDS,
+) -> PipelineResult:
+    """Run every analysis step on already-replayed events, with no file access.
+
+    Steps: ``correlate_events`` → ``detect_drift`` for each valid first-seen
+    event → ``build_incidents`` → ``recommend_actions`` for each incident record
+    → ``initial_environment``. Isolated findings never receive recommendations.
+
+    Args:
+        events: Normalized events in file order.
+        source_name: Name recorded on the result (the scenario file name).
+        issues: Replay issues to carry on the result unchanged.
+        records_seen: Non-empty source rows; defaults to ``len(events)``.
+        window_seconds: Correlation window in seconds, forwarded to the engine.
+
+    Returns:
+        A frozen ``PipelineResult``. Equal inputs give equal results.
+    """
+    event_tuple = tuple(events)
+    report = correlate_events(event_tuple, window_seconds=window_seconds)
 
     invalid_ids = {entry.event_id for entry in report.invalid_events}
     alerts = tuple(
         sorted(
             (
                 alert
-                for event_id, event in _first_seen(replay.events).items()
+                for event_id, event in _first_seen(event_tuple).items()
                 if event_id not in invalid_ids
                 for alert in detect_drift(event)
             ),
@@ -244,27 +326,28 @@ def run_scenario(
         )
     )
 
-    built = build_incidents(report, replay.events, alerts)
+    built = build_incidents(report, event_tuple, alerts)
     recommendations = tuple(
         action
         for record in built.incidents
         for action in recommend_actions(record.incident, record.event_types)
     )
     environment = initial_environment(
-        replay.events, [record.incident for record in built.incidents]
+        event_tuple, [record.incident for record in built.incidents]
     )
 
     return PipelineResult(
-        source_name=replay.source_name,
-        events=replay.events,
-        issues=replay.issues,
-        records_seen=replay.records_seen,
+        source_name=source_name,
+        events=event_tuple,
+        issues=tuple(issues),
+        records_seen=len(event_tuple) if records_seen is None else records_seen,
         alerts=alerts,
         report=report,
         incidents=built.incidents,
         findings=built.findings,
         recommendations=recommendations,
         initial_environment=environment,
+        window_seconds=window_seconds,
     )
 
 

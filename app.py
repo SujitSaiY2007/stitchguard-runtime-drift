@@ -1,7 +1,8 @@
 """StitchGuard Autopsy command center: Streamlit bootstrap and composition only.
 
 Analysis comes from one call, ``core.pipeline.run_scenario``, cached per
-scenario path. The UI modules render the resulting domain values; the playbook
+scenario path, and its Replay_Frames are cached per scenario path and cursor.
+The UI modules render the resulting domain values; the playbook
 panel calls the policy engine's decision functions and the audit storage.
 Nothing here runs detection, correlation or incident construction.
 
@@ -23,6 +24,7 @@ import streamlit as st
 from config import (
     APP_SUBTITLE,
     APP_TITLE,
+    DEFAULT_SCENARIO,
     IN_MEMORY_DB,
     REQUIRED_KIRO_FILES,
     SCENARIO_DESCRIPTIONS,
@@ -40,6 +42,8 @@ from ui.replay_controls import ensure_state, format_utc, mark_full_run, render_r
 from ui.theme import inject_css
 
 ROOT = Path(__file__).resolve().parent
+AUTOPSY_COLUMNS: tuple[float, ...] = (1, 2, 1.3)
+"""Width ratios of the event stream, Autopsy timeline and evidence panel."""
 
 
 def load_scenario(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -70,6 +74,17 @@ def _cached_analysis(path: str) -> PipelineResult:
     return run_scenario(Path(path))
 
 
+@st.cache_data(show_spinner=False)
+def _cached_frame(path: str, cursor: int) -> ReplayFrame:
+    """Return the Replay_Frame of the scenario at ``path`` for ``cursor``, once per pair.
+
+    Keyed like ``_cached_analysis`` (the scenario path string) plus the cursor,
+    so Auto-play computes each Prefix_Result once per process. ``ReplayFrame``
+    is frozen and pickles to an equal value, as ``st.cache_data`` requires.
+    """
+    return _cached_analysis(path).frame(cursor)
+
+
 @st.cache_resource(show_spinner=False)
 def _cached_storage(location: str) -> SQLiteStorage:
     """Open and initialize one audit store per database location.
@@ -83,8 +98,13 @@ def _cached_storage(location: str) -> SQLiteStorage:
     return storage
 
 
+def _scenario_path(scenario: str) -> str:
+    """Return the cache key of ``scenario``: its fixture path as a string."""
+    return str(SCENARIO_FILES[scenario])
+
+
 def _load(scenario: str) -> PipelineResult:
-    return _cached_analysis(str(SCENARIO_FILES[scenario]))
+    return _cached_analysis(_scenario_path(scenario))
 
 
 def _open_storage() -> tuple[SQLiteStorage | None, str | None]:
@@ -173,7 +193,7 @@ def _render_playbook_unavailable(message: str | None) -> None:
 
 
 def _render_autopsy(result: PipelineResult, frame: ReplayFrame) -> None:
-    stream_col, timeline_col, evidence_col = st.columns([3, 6, 3])
+    stream_col, timeline_col, evidence_col = st.columns(AUTOPSY_COLUMNS)
     with stream_col:
         render_event_stream(frame)
     with timeline_col:
@@ -295,6 +315,7 @@ def render_page() -> None:
             _load,
             descriptions=SCENARIO_DESCRIPTIONS,
             subtitle=APP_SUBTITLE,
+            default=DEFAULT_SCENARIO,
         )
     except ValueError as exc:
         st.error(f"The selected scenario could not be analysed: {exc}")
@@ -303,7 +324,10 @@ def render_page() -> None:
 
     ensure_state(scenario, result)
     render_data_state(result)
-    frame = render_replay_controls(result)
+    path = _scenario_path(scenario)
+    # One Replay_Frame per run: the KPI row, event stream, timeline, evidence
+    # panel and playbook all render this same Prefix_Result.
+    frame = render_replay_controls(result, lambda cursor: _cached_frame(path, cursor))
     render_kpis(frame)
 
     autopsy_tab, records_tab, quality_tab = st.tabs(["Autopsy", "Event records", "Data quality"])

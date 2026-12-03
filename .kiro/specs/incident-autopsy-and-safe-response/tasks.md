@@ -8,6 +8,8 @@ Implementation language is Python, as in the design. Task groups follow the appr
 
 The `.kiro/steering/architecture.md` timer rule was already updated during the spec revision. Task 5.1 only confirms the wording.
 
+Group 7 is the polish pass (Requirement 14 and the amended criteria in Requirements 7 to 11 and 13). Each of its sub-tasks leaves `ruff check .` and `pytest -q` green, because the `PreTaskExec` gate runs both before the next task. That is why the tests that encode the old reveal rule are rewritten in the same task that changes the rule (7.2), and the alert-level test in the same task that tunes the fixture (7.1). `core/correlation_engine.py` and `core/event_schema.py` stay unchanged.
+
 ## Tasks
 
 - [x] 1. Incident builder in core/incident_builder.py
@@ -184,7 +186,7 @@ The `.kiro/steering/architecture.md` timer rule was already updated during the s
     - Ensure all tests pass, and ask the user if questions arise
     - _Requirements: 8.1, 8.7, 8.9, 9.3, 9.4, 10.5, 13.6, 13.7, 13.10, 13.12_
 
-- [ ] 6. MCP server (droppable)
+- [x] 6. MCP server (droppable)
   - [x] 6.1 Implement the FastMCP server
     - Add `mcp>=1.2` to `requirements.txt` and install it
     - Create `mcp_server/__init__.py` and `mcp_server/stitchguard_mcp.py`:
@@ -195,7 +197,7 @@ The `.kiro/steering/architecture.md` timer rule was already updated during the s
       - `explain_link` returns "correlated, not proven" for incident groups and the Isolated_Signal_Text for finding groups
     - `mcp.run()` under `if __name__ == "__main__":`. Read-only: no storage import and no approval or simulation tool
     - _Requirements: 12.1, 12.2, 12.3, 12.4, 12.5, 12.6, 12.7, 12.8, 12.9, 12.10, 12.11, 12.13_
-  - [-] 6.2 Test, register and verify the MCP server
+  - [x] 6.2 Test, register and verify the MCP server
     - `tests/test_mcp_server.py`:
       - Each tool's output on the fixtures, `explain_link` wording for both group kinds, and the unknown scenario, incident and event errors
       - The registered tool names, and `ensure_repo_on_path` behaviour
@@ -207,9 +209,124 @@ The `.kiro/steering/architecture.md` timer rule was already updated during the s
     - Run `ruff check .` and `pytest -q` once and fix failures. Ensure all tests pass, and ask the user if questions arise
     - _Requirements: 12.1, 12.12, 13.11, 13.12_
 
+- [x] 7. Live escalation and Autopsy UI polish
+  - [x] 7.1 Tune the Cascade_Fixture and test its facts
+    - In `scenarios/cascading_failure.jsonl`, change only the metric values listed in the design's "Cascade_Fixture tuning" tables (`cascade-proc-03` to `-06`, `cascade-net-04` to `-07`). Every other field and all seven heartbeat lines stay byte-identical
+    - `tests/test_cascade_fixture.py`:
+      - The tuned values lie in the WARNING-only ranges read from `DEFAULT_BASELINE_RULES` (not hard-coded thresholds)
+      - Every process and network alert from `detect_drift` is WARNING, and each event raises two alerts
+      - The full run has 40 alerts: 35 WARNING and 5 CRITICAL, all CRITICAL on `cascade-hb-05`, `-06` and `-07`
+      - The heartbeat metric values equal the pre-tuning values
+    - Rewrite `tests/test_pipeline.py::test_alert_level_reports_the_strongest_revealed_alert`: `cascade-proc-03` is `"warning"`, and `cascade-hb-05` is `"none"` at cursor 17 and `"critical"` at cursor 18
+    - Run `pytest -q` and confirm `tests/test_scenario_cascading.py`, `tests/test_scenario_contracts.py`, `tests/test_incident_builder.py`, `tests/test_mcp_server.py` and the full-result rows of `tests/test_pipeline.py` still pass unchanged
+    - _Requirements: 7.11, 14.6, 14.7, 13.14_
+  - [x] 7.2 Compute replay frames from the Prefix_Result in core/pipeline.py
+    - Move steps 2 to 6 of `run_scenario` into a public `analyse_events(events, *, source_name, issues=(), records_seen=None, window_seconds)`. `run_scenario` calls `replay_jsonl` and then `analyse_events`
+    - Add `PipelineResult.window_seconds` (default `CORRELATION_WINDOW_SECONDS`)
+    - Add `ReplayFrame.analysis` (the Prefix_Result) and `ReplayFrame.time_span`, plus `recommendations`, `initial_environment`, `incident` and `recommendations_for` delegating to `analysis`
+    - Rewrite `PipelineResult.frame(cursor)` per the design: clamp, run `analyse_events` on `events[:cursor]` with `issues=()` and `records_seen=cursor`, take alerts, records and sutures from that run, `replay_time` from the prefix and `time_span` from all events. No cache, no clock, no module-level state. Update the module and class docstrings, which still describe the filter rule
+    - Rewrite the tests that encode the old reveal rule:
+      - `tests/test_pipeline.py::test_frame_reveals_records_only_when_all_their_events_are_revealed` becomes `test_frame_matches_a_fresh_analysis_of_the_prefix`
+      - `test_cascade_incident_and_isolated_finding_appear_on_their_last_event`: drop `cascade.frame(19).incidents == ()`; assert the incident is present from cursor 7; keep the isolated assertions
+      - `test_cascade_sutures_appear_progressively_before_the_incident` becomes `..._with_the_escalating_incident`: same suture pairs, HIGH incident at 7 and 13, CRITICAL at 14 and 20
+      - `test_no_suture_joins_two_correlation_groups`: take group membership from `frame.analysis.report`
+      - `tests/test_ui_pure.py::test_cascade_frame_at_cursor_7_has_one_suture_and_no_incident` becomes `..._and_a_high_incident`
+    - _Requirements: 7.6, 7.7, 14.1, 14.2, 14.3, 14.18, 13.12_
+  - [x] 7.3 Write the escalation and prefix unit tests
+    - `tests/test_cascade_fixture.py`: the escalation table for every cursor 0 to 20 (WARNING finding `FND-cascade-proc-01-20261201T100000Z` at 1 to 6; HIGH `INC-cascade-proc-01-20261201T100000Z` with preserve_evidence and pause_ingestion at 7 to 13; CRITICAL with the same ID and all three actions at 14 to 20; stable action IDs)
+    - `tests/test_pipeline.py`:
+      - `analyse_events` on each fixture's replayed events equals `run_scenario` on that file
+      - `frame(k).time_span` is the full span at every cursor, including 0
+      - The isolated finding appears at cursors 8 to 15 only, with no incident at any cursor; normal has no alerts at any cursor
+      - `frame(k).recommendations` and `initial_environment` come from the Prefix_Result (the service is `healthy` at cursor 6 and `degraded` at 7)
+    - _Requirements: 7.6, 13.10, 13.14, 14.8, 14.9, 14.10, 14.17_
+  - [x] 7.4 Write property test for prefix frames
+    - **Property 5: A replay frame equals a fresh analysis of the revealed prefix**
+    - **Validates: Requirements 7.6, 7.7, 14.1, 14.2, 14.3, 13.13**
+    - File: `tests/test_pipeline_prefix_properties.py`, using `tests/strategies_drift.py` events with services from three values. One test over every cursor `0..len(E)` per example, `@settings(max_examples=50)` and the `# Feature: incident-autopsy-and-safe-response, Property 5: ...` comment
+  - [x] 7.5 Add `reapply_simulations` to core/policy_engine.py
+    - Pure function per the design: requires every action to be `simulated` (else `ApprovalRequiredError` naming the action, nothing applied), applies effects in order with the same private helper `simulate` uses, skips an absent target, adds no import
+    - `tests/test_policy_engine.py`: each effect, ordering, the already-present no-op, the absent-target skip and the non-`simulated` error for `proposed`, `approved` and `rejected`
+    - Confirm Property 1 (`tests/test_policy_isolation_properties.py`) still reports no finding for the module
+    - _Requirements: 14.12, 14.13, 5.1, 5.2, 5.3_
+  - [x] 7.6 Rework session state, Reset and the derived Simulated_Environment
+    - `ui/replay_controls.py`:
+      - Replace `ENVIRONMENT_KEY` (`sg_environment`) with `SIMULATED_ACTIONS_KEY` (`sg_simulated_actions`, a tuple)
+      - `ensure_state` sets it to `()` on scenario change, with `sg_action_status` and `sg_last_simulation` cleared
+      - `apply_command(state, "reset", total)` also clears all three. Step and Reveal all leave them unchanged
+      - `render_replay_controls(result, frame_for=None)` gets each frame through `frame_for` (default `result.frame`)
+    - `ui/playbook_panel.py`:
+      - `current_environment(state, frame)` returns `reapply_simulations(frame.initial_environment, state[SIMULATED_ACTIONS_KEY])`
+      - `handle_approve` and `handle_reject` take the frame: recommendations from `frame.recommendations_for`, the incident saved from `frame.incident(...)`, `executed_at = frame.replay_time`
+      - On success `handle_approve` appends `record.action` to `sg_simulated_actions`. Session state still changes only after every policy and storage call succeeds
+      - Statuses stay keyed by `action_id`
+    - `tests/test_ui_session_state.py`, with plain dict state and an in-memory `SQLiteStorage`:
+      - Reset clears the three keys and keeps the audit rows
+      - Scenario change clears them
+      - Approving preserve_evidence and pause_ingestion at cursor 10 (HIGH) keeps both `simulated` at cursor 20 (CRITICAL), with only `isolate_service` proposed
+      - `current_environment` at cursor 20 re-applies the HIGH-time effect onto the CRITICAL frame's initial environment
+      - The stored incident is the HIGH version after the first approval and the CRITICAL version after an approval at cursor 20
+      - A storage failure leaves the state unchanged
+    - _Requirements: 8.4, 11.3, 11.4, 11.6, 11.10, 14.11, 14.14, 14.15, 14.16, 13.15_
+  - [x] 7.7 Restyle the Autopsy timeline
+    - `ui/incident_timeline.py`:
+      - `FIGURE_HEIGHT = 460`
+      - Fixed `xaxis.range` from `frame.time_span` with 2 s padding at each end; the lane anchor uses `time_span[0]`
+      - Suture lines: dashed, width 3, `#00FF66`
+      - One stitch-marker trace per suture on an invisible numeric `yaxis2` (`overlaying="y"`, range `[-0.5, 2.5]`), with four `x-thin` markers at 0.2 to 0.8 (size 8, line width 1.5, `#00FF66`), `showlegend=False`, `hoverinfo="skip"` and `meta` with `group_id` and `role="stitch"`
+      - Δt label font size 15. Critical-alert markers keep `symbol="x"`
+    - `tests/test_ui_timeline_style.py`:
+      - Height 460, and the same x range at cursors 1, 7 and 20 for the cascade
+      - Suture width, colour and dash
+      - Four `x-thin` stitch markers per suture, positioned between the lane indices of the endpoints
+      - Stitch symbol differs from the critical symbol; annotation font size 15
+      - No stitch trace in the legend, and none at cursor 6
+    - _Requirements: 9.3, 9.8, 9.9, 9.10, 13.15_
+  - [x] 7.8 Update the evidence panel
+    - `ui/evidence_panel.py`:
+      - Move the alert table into `st.expander(f"Alerts ({len(record.alerts)})", expanded=False)`
+      - Add the pure helper `incident_offset_text(step, start_time)` and use it for the probable-sequence suffix ("T+S s") instead of the previous-step offset. `SequenceStep` and the builder are unchanged
+    - `tests/test_ui_evidence.py`:
+      - `incident_offset_text` gives "T+0 s", "T+17 s" and "T+34 s" for the full cascade steps, and "T+4.5 s" for 4.5 s
+      - `incident_summary_html` for the cascade at cursor 20 contains the three T+ texts
+      - The alert count of the selected record is 14 at cursor 7, 28 at 14 and 40 at 20
+    - _Requirements: 10.1, 10.6, 10.7, 13.15_
+  - [x] 7.9 Update the playbook labels, audit columns and export
+    - `ui/playbook_panel.py`:
+      - Button label "Approve & simulate", with the key `approve-{action_id}` unchanged and help text naming SIMULATION ONLY
+      - `audit_rows` column order: Sequence, Status, Action ID, Action type, Actor, Executed at (UTC), Outcome
+      - The export calls `export_incident(frame.analysis, ...)`
+    - `tests/test_ui_playbook.py`:
+      - `audit_rows` keys in that order, and one approval producing an `approved` and a `simulated` row that differ in the Status column
+      - The export at cursor 10 holds the HIGH incident and two recommendations
+      - No Forbidden_Wording in the panel constants
+    - _Requirements: 5.5, 11.2, 11.8, 11.9, 13.15_
+  - [x] 7.10 Wire the app, column ratios and the default scenario
+    - `config.py`: `DEFAULT_SCENARIO = "Cascading Failure"`
+    - `ui/dashboard.py`: `render_header(..., default=None)` passes `index=options.index(default)` when the default is listed, else 0
+    - `app.py`:
+      - Add `_cached_frame(path, cursor)` with `st.cache_data`, and pass `lambda k: _cached_frame(path, k)` to `render_replay_controls`
+      - Pass the returned frame to every panel and to `render_playbook`
+      - Autopsy columns `[1, 2, 1.3]`
+      - Pass `default=DEFAULT_SCENARIO` to the header
+      - The import boundary of 8.1 still holds
+    - `tests/test_app_autopsy_smoke.py`:
+      - A first run with no selection has `sg_scenario == "Cascading Failure"`, the cascade incident ID, an "Alerts (40)" expander and at least one "Approve & simulate" button
+      - Reset then Step to cursor 7 shows a HIGH badge and "Alerts (14)"
+      - The existing per-scenario checks still pass
+    - Add a `tests/test_ui_boundaries.py` check that `DEFAULT_SCENARIO` is a key of `SCENARIO_FILES`
+    - _Requirements: 8.1, 8.12, 8.15, 14.4, 14.5, 13.6, 13.15_
+  - [x] 7.11 Checkpoint: run the full suite and confirm the frozen modules
+    - Run `ruff check .` and `pytest -q` once, with no watch mode, and fix failures
+    - Confirm with `git diff --stat` that `core/event_schema.py` and `core/correlation_engine.py` are unchanged
+    - Ensure all tests pass, and ask the user if questions arise
+    - _Requirements: 13.12_
+
 ## Notes
 
-- There are 19 executable sub-tasks in 6 groups, 25 checkbox entries in total. No task is optional
+- There are 30 executable sub-tasks in 7 groups, 37 checkbox entries in total (group 7 adds 11 sub-tasks). No task is optional
+- Group 7 tests that touch the UI go into new files (`tests/test_ui_session_state.py`, `tests/test_ui_timeline_style.py`, `tests/test_ui_evidence.py`, `tests/test_ui_playbook.py`), so sub-tasks 7.3 and 7.6 to 7.8 can share a wave without writing the same file
+- In the dependency graph group 7 starts after wave 8, which holds the open task 6.2. Group 7 does not depend on 6.2. When the tasks are started one at a time, group 7 can be run before 6.2 finishes
 - Group 6 is self-contained. Dropping it leaves groups 1 to 5 complete and passing, because no module outside `mcp_server/` imports `mcp` or `mcp_server`
 - Task 2.4 holds two property tests in separate files, one test per property
 - Property tests use `@settings(max_examples=50)` and a `# Feature: incident-autopsy-and-safe-response, Property N: <text>` comment, with bounded strategies, no sleeps, no wall-clock reads and no suppressed health checks
@@ -228,7 +345,13 @@ The `.kiro/steering/architecture.md` timer rule was already updated during the s
     { "id": 5, "tasks": ["5.5"] },
     { "id": 6, "tasks": ["5.6"] },
     { "id": 7, "tasks": ["6.1"] },
-    { "id": 8, "tasks": ["6.2"] }
+    { "id": 8, "tasks": ["6.2"] },
+    { "id": 9, "tasks": ["7.1", "7.5"] },
+    { "id": 10, "tasks": ["7.2"] },
+    { "id": 11, "tasks": ["7.3", "7.4", "7.6", "7.7", "7.8"] },
+    { "id": 12, "tasks": ["7.9"] },
+    { "id": 13, "tasks": ["7.10"] },
+    { "id": 14, "tasks": ["7.11"] }
   ]
 }
 ```

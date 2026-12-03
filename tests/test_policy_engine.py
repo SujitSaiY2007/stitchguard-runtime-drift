@@ -32,6 +32,7 @@ from core.policy_engine import (
     approve_and_simulate,
     decide,
     initial_environment,
+    reapply_simulations,
     recommend_actions,
     simulate,
 )
@@ -629,6 +630,109 @@ def test_approve_and_simulate_propagates_simulate_checks() -> None:
             action, SimulatedEnvironment(), decision(), executed_at=REPLAY_TIME
         )
     assert_message_names(excinfo, action.action_id)
+
+
+# ---- re-applying session simulations ---------------------------------------
+
+
+def simulated_action(action_type: ActionType) -> ContainmentAction:
+    """Return the ``simulated`` action produced by ``simulate`` for ``action_type``."""
+    record = simulate(approved_action(action_type), make_environment(), executed_at=REPLAY_TIME)
+    return record.action
+
+
+@pytest.mark.parametrize(("action_type", "change", "label"), EFFECTS)
+def test_reapply_applies_each_effect_to_the_target_only(
+    action_type: ActionType, change: dict[str, object], label: str
+) -> None:
+    """Validates: Requirements 14.12, 4.8."""
+    environment = make_environment()
+    action = simulated_action(action_type)
+    result = reapply_simulations(environment, [action])
+
+    # Same result as the original simulation on the same starting environment.
+    assert result == simulate(
+        approved_action(action_type), environment, executed_at=REPLAY_TIME
+    ).after
+    target = environment.get("host-1", "svc-a")
+    assert target is not None
+    expected = SimulatedService.model_validate({**target.model_dump(), **change})
+    assert result.services == tuple(
+        expected if service.key == target.key else service for service in environment.services
+    )
+    assert environment == make_environment()
+
+
+def test_reapply_applies_effects_in_order_and_accumulates() -> None:
+    """Validates: Requirements 14.12."""
+    actions = [
+        simulated_action(ActionType.PRESERVE_EVIDENCE),
+        simulated_action(ActionType.PAUSE_INGESTION),
+        simulated_action(ActionType.ISOLATE_SERVICE),
+    ]
+    result = reapply_simulations(make_environment(), actions)
+    target = result.get("host-1", "svc-a")
+    assert target == SimulatedService(
+        host_id="host-1",
+        service_id="svc-a",
+        state=ServiceState.ISOLATED,
+        ingestion_paused=True,
+        evidence_preserved=True,
+    )
+    # Applying the same sequence step by step gives the same value.
+    stepwise = make_environment()
+    for action in actions:
+        stepwise = reapply_simulations(stepwise, [action])
+    assert stepwise == result
+    assert reapply_simulations(make_environment(), ()) == make_environment()
+
+
+@pytest.mark.parametrize(("action_type", "change", "label"), EFFECTS)
+def test_reapply_already_present_effect_is_a_no_op(
+    action_type: ActionType, change: dict[str, object], label: str
+) -> None:
+    """Validates: Requirements 14.12, 4.9."""
+    target = SimulatedService.model_validate(
+        {"host_id": "host-1", "service_id": "svc-a", "state": ServiceState.DEGRADED, **change}
+    )
+    environment = make_environment(target)
+    action = simulated_action(action_type)
+    assert reapply_simulations(environment, [action, action]) == environment
+
+
+def test_reapply_skips_an_action_whose_target_is_absent() -> None:
+    """Validates: Requirements 14.12."""
+    environment = SimulatedEnvironment(
+        services=(
+            SimulatedService(host_id="host-1", service_id="svc-b", state=ServiceState.HEALTHY),
+        )
+    )
+    actions = [
+        simulated_action(ActionType.ISOLATE_SERVICE),
+        simulated_action(ActionType.PRESERVE_EVIDENCE),
+    ]
+    assert reapply_simulations(environment, actions) == environment
+    assert reapply_simulations(SimulatedEnvironment(), actions) == SimulatedEnvironment()
+
+
+@pytest.mark.parametrize(
+    "status", [ActionStatus.PROPOSED, ActionStatus.APPROVED, ActionStatus.REJECTED]
+)
+def test_reapply_refuses_a_non_simulated_action_before_applying_anything(
+    status: ActionStatus,
+) -> None:
+    """Validates: Requirements 14.13, 4.6."""
+    bad = _action_in_status(status)
+    assert bad.status == status
+    environment = make_environment()
+    snapshot = environment.model_dump()
+    # A valid simulated action comes first, so a partial application would be visible.
+    actions = [simulated_action(ActionType.ISOLATE_SERVICE), bad]
+
+    with pytest.raises(ApprovalRequiredError) as excinfo:
+        reapply_simulations(environment, actions)
+    assert_message_names(excinfo, bad.action_id, "requires approval", status.value)
+    assert environment.model_dump() == snapshot
 
 
 # ---- clock usage -----------------------------------------------------------

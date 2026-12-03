@@ -6,11 +6,15 @@
     },
     "2.4 Write the host-API scanner, shared strategies and property tests for policy isolation and approval": {
       "status": "passed",
-      "lastRunTimestamp": 1796275771687
+      "lastRunTimestamp": 1796309993461
     },
     "3.2 Write unit and property tests for storage": {
       "status": "passed",
       "lastRunTimestamp": 1796275998270
+    },
+    "7.4 Write property test for prefix frames": {
+      "status": "passed",
+      "lastRunTimestamp": 1796310436602
     }
   },
   "executionHistory": {
@@ -330,6 +334,11 @@
         "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
         "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
         "timestamp": 1796278938205
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309790879
       }
     ],
     "1. Incident builder in core/incident_builder.py": [
@@ -365,6 +374,207 @@
         "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
         "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
         "timestamp": 1796278363547
+      }
+    ],
+    "6. MCP server (droppable)": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309791057
+      }
+    ],
+    "7.1 Tune the Cascade_Fixture and test its facts": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309795772
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309804868
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310023615
+      }
+    ],
+    "7.2 Compute replay frames from the Prefix_Result in core/pipeline.py": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309795942
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310030037
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310269610
+      }
+    ],
+    "7.3 Write the escalation and prefix unit tests": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309796157
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310276798
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310741818
+      }
+    ],
+    "7.4 Write property test for prefix frames": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309796299
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310277403
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310743311
+      }
+    ],
+    "7.5 Add `reapply_simulations` to core/policy_engine.py": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309796514
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309805330
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310024548
+      }
+    ],
+    "7.6 Rework session state, Reset and the derived Simulated_Environment": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309797179
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310278915
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310744303
+      }
+    ],
+    "7.7 Restyle the Autopsy timeline": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309797401
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310279903
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310745301
+      }
+    ],
+    "7.8 Update the evidence panel": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309797671
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310280441
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310746492
+      }
+    ],
+    "7.9 Update the playbook labels, audit columns and export": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309797891
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310751660
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310955770
+      }
+    ],
+    "7.10 Wire the app, column ratios and the default scenario": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309798115
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796310961154
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796311735259
+      }
+    ],
+    "7.11 Checkpoint: run the full suite and confirm the frozen modules": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796309798323
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796311740051
+      },
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796317736040
+      }
+    ],
+    "7. Live escalation and Autopsy UI polish": [
+      {
+        "executionId": "ef51a742-ef59-4d50-91a8-5cdd79bd0f06",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796317736137
       }
     ]
   }

@@ -21,6 +21,7 @@ from pathlib import Path
 
 import pytest
 
+from config import DEFAULT_SCENARIO, SCENARIO_FILES
 from core.incident_builder import FORBIDDEN_WORDING
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -279,3 +280,9 @@ def test_ui_source_contains_no_forbidden_wording(path: Path) -> None:
     """Validates: Requirements 10.5, 13.7."""
     text = path.read_text(encoding="utf-8")
     assert forbidden_wording_lines(text) == [], _relative(path)
+
+
+def test_default_scenario_is_a_configured_scenario() -> None:
+    """Validates: Requirements 8.15."""
+    assert DEFAULT_SCENARIO == "Cascading Failure"
+    assert DEFAULT_SCENARIO in SCENARIO_FILES

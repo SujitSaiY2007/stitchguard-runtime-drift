@@ -15,6 +15,8 @@ New and replaced modules, in build order:
 | 5 | `app.py`, `ui/*.py` | "Autopsy" Streamlit command center |
 | 6 | `mcp_server/stitchguard_mcp.py`, `.kiro/settings/mcp.json` | Read-only FastMCP server (droppable) |
 
+**Polish pass (Requirement 14 and the amended criteria in Requirements 7 to 11 and 13).** Replay frames are computed from the Prefix_Result of the revealed events instead of filtering the full-scenario result. The Cascade_Fixture is tuned so the cascade visibly escalates from a WARNING finding to a HIGH and then a CRITICAL incident. The timeline, evidence panel, playbook and default scenario get the styling and labelling changes listed in section 5. `core/correlation_engine.py` and `core/event_schema.py` stay unchanged in this pass too.
+
 `core/event_schema.py` stays unchanged. `CorrelatedIncident` already has `incident_id`, `title`, `severity`, `status`, `start_time`, `end_time`, the three entity keys, `evidence_event_ids` (at least two), `alert_ids`, `correlation_window_seconds`, `explanation` and `causal_status="unproven"`. `ContainmentAction` already has `mode="simulation"`, the proposed → approved/rejected → simulated statuses, and a scalar `audit_details` mapping that can carry the action target. Richer evidence (shared keys, deltas, rule IDs) travels in wrapper models next to the incident instead of inside it.
 
 ### Design decisions at a glance
@@ -30,7 +32,11 @@ New and replaced modules, in build order:
 | Timestamps | `created_at` = incident `end_time` and `executed_at` = Replay_Time (both event time). Wall-clock decision time goes only into `audit_details["approval_decided_at"]` | Wall clock everywhere | Keeps `PipelineResult` deterministic and guarantees `executed_at >= created_at` (the model rejects the reverse) even when the fixture date is after the real date |
 | Approval flow | Two pure steps, `decide` then `simulate`, plus `approve_and_simulate` | Single function with a `confirmed` flag (the current stub) | Matches the proposed → approved → simulated state machine in `security.md` and makes rejection auditable (SG-06.6) |
 | Replay controls | Step, Reveal all, Reset, plus an Auto-play toggle. Auto-play is a UI-layer `st.fragment(run_every=0.6)` that calls the same pure `next_cursor("step", ...)` until the end | Timers in the pipeline; Play as a single "jump to end" button | The timer only decides when a step happens, never what a step reveals. Frames stay identical to manual stepping. `architecture.md` is updated to allow timers in the UI layer only |
-| Reveal rule | A suture appears as soon as both of its events are revealed. An incident or finding card appears once all its evidence events are revealed | Show sutures only with the card; re-correlate the revealed prefix | Live stitching during playback, from one deterministic full analysis. The frame only filters it, so the UI never runs correlation |
+| Reveal rule (polish pass) | `frame(k)` runs the analysis steps on `events[:k]` (the Prefix_Result). Alerts, records, recommendations, the initial environment and sutures all come from that run. Only the Scenario_Time_Span comes from the full file | Filter the full-scenario result to the revealed events (the original rule) | Filtering shows the final CRITICAL incident only at the last event and labels every partial view with the final severity. The prefix run shows what the evidence supported at each step, and it is still one pure call inside `core`, so the UI never runs correlation |
+| Frame caching | `PipelineResult.frame` is pure and uncached. `app.py` wraps it in `st.cache_data` keyed by `(scenario path, cursor)` | `lru_cache` in `core`; precompute all `n + 1` frames in `run_scenario` | `core` keeps no module-level mutable state. Precomputing costs `O(n²)` for every caller, including the MCP server, which never needs frames |
+| Making escalation visible | Tune `scenarios/cascading_failure.jsonl` so process and network events raise WARNING alerts only | Change the severity ladder in `correlate_events` | The engine is frozen by the earlier feature. With the old fixture, `cascade-proc-03` already had critical alerts, so the two-source group at cursor 7 was CRITICAL and HIGH never appeared |
+| Simulated environment across prefixes | Derived on every run: the frame's initial environment with the session's simulated actions re-applied by `reapply_simulations` | Store one `SimulatedEnvironment` in session state (the original design) | The initial environment changes with the prefix. Re-applying keeps approvals made at HIGH in effect after escalation without storing a stale environment |
+| Suture stitch markers | A separate marker trace per suture on an invisible numeric `yaxis2` overlaying the categorical lane axis | Interior points on the categorical axis | A categorical axis cannot place points between lanes; numeric values would be added as new categories |
 | UI → core boundary | Analysis through `run_scenario` only. Playbook buttons call the policy engine's decision functions and storage | Route everything through the pipeline | `architecture.md` lets UI modules call domain services and storage. Recommendation and detection stay out of the UI |
 | Reject button | Included | Approve only | SG-06.6 requires a denied action to stay in the audit history |
 | MCP launch | `python -m mcp_server.stitchguard_mcp` from the workspace root. The module also finds the repo root from `__file__`, so it starts by absolute path from any directory | `cwd` or `${workspaceFolder}` in `mcp.json` | Neither key is documented for Kiro. The bootstrap makes the user-config fallback with an absolute path work without code changes |
@@ -62,8 +68,10 @@ flowchart LR
       RC
       ENV
     end
-    PR[PipelineResult] --> FR[frame cursor]
-    FR --> UI[Autopsy UI]
+    PR[PipelineResult] --> FR["frame(k): analyse_events(events[:k])"]
+    FR --> PX[Prefix_Result + Scenario_Time_Span]
+    PX --> UI[Autopsy UI, frame cached per scenario and k]
+    UI -- re-apply Session_Simulations --> RS[reapply_simulations]
     UI -- Approve / Reject click --> PE[decide / approve_and_simulate]
     PE --> SR[SimulationRecord]
     UI --> ST[(SQLiteStorage)]
@@ -73,7 +81,7 @@ flowchart LR
 Dependency direction (no cycles, no reverse edges into `ui/`):
 
 ```text
-app.py ──> ui/* ──> core.pipeline, core.policy_engine (decide, approve_and_simulate), database.storage, config
+app.py ──> ui/* ──> core.pipeline, core.policy_engine (decide, approve_and_simulate, reapply_simulations), database.storage, config
 core.pipeline ──> core.replay_engine, core.baseline_detector, core.correlation_engine,
                   core.incident_builder, core.policy_engine, config
 core.incident_builder ──> core.correlation_engine (models), core.event_schema
@@ -256,6 +264,19 @@ stateDiagram-v2
 - Outcome text: `"SIMULATION ONLY: {service} marked {effect} in the in-app model. No host, process, network or service was changed."` For the already-present case it reads `"... already {effect} in the in-app model; no change recorded. ..."`. A unit test checks that no outcome contains "contained", "terminated", "blocked" or "killed".
 - `approve_and_simulate` raises `ApprovalRequiredError` before doing anything when `decision.approved` is false, so a non-approving decision can never produce a simulation. Otherwise it calls `decide` then `simulate`.
 
+**Re-applying session simulations** (Requirement 14.11 to 14.13, polish pass):
+
+```python
+def reapply_simulations(
+    environment: SimulatedEnvironment, actions: Sequence[ContainmentAction]
+) -> SimulatedEnvironment: ...
+```
+
+- Every action must have status `simulated`. Any other status raises `ApprovalRequiredError(f"action {id} requires approval (status {status})")` before anything is applied, so only output of `simulate` can change the environment. This keeps the approval gate of requirement 4.6.
+- Effects are applied in sequence order with the same private effect helper that `simulate` uses (the table above). An already-present effect is a no-op.
+- An action whose `(target_host_id, target_service_id)` is absent from `environment` is skipped. In the UI this cannot happen in practice: the cursor only moves forward or is Reset, and Reset clears the Session_Simulations.
+- The function is pure, reads no clock and returns a new immutable value. It adds no import, so the allowlist below is unchanged.
+
 **Import allowlist** (Requirement 5): `__future__`, `collections.abc`, `dataclasses`, `datetime`, `enum`, `typing`, `pydantic`, `core.event_schema`. The module calls no `datetime.now()`. Decision time arrives inside `ApprovalDecision`.
 
 ### 3. `database/storage.py` and `config.py`
@@ -351,11 +372,19 @@ class ReplayFrame:
     alerts: tuple[DriftAlert, ...]
     incidents: tuple[IncidentRecord, ...]
     findings: tuple[IsolatedFinding, ...]
-    sutures: tuple[CrossLaneLink, ...]                # both endpoints revealed; record may be incomplete
+    sutures: tuple[CrossLaneLink, ...]                # every cross-lane link of the Prefix_Result's records
     replay_time: datetime | None
+    analysis: PipelineResult                          # polish pass: the Prefix_Result of events[:cursor]
+    time_span: tuple[datetime, datetime] | None       # polish pass: Scenario_Time_Span of the full file
     def alert_level(self, event_id: str) -> Literal["none", "warning", "critical"]: ...
     @property
     def sources(self) -> tuple[EventType, ...]: ...   # distinct revealed event types, lane order
+    @property
+    def recommendations(self) -> tuple[ContainmentAction, ...]: ...      # analysis.recommendations
+    @property
+    def initial_environment(self) -> SimulatedEnvironment: ...           # analysis.initial_environment
+    def incident(self, incident_id: str) -> IncidentRecord: ...          # analysis.incident
+    def recommendations_for(self, incident_id: str) -> tuple[ContainmentAction, ...]: ...
 
 @dataclass(frozen=True)
 class PipelineResult:
@@ -369,11 +398,20 @@ class PipelineResult:
     findings: tuple[IsolatedFinding, ...]
     recommendations: tuple[ContainmentAction, ...]
     initial_environment: SimulatedEnvironment
+    window_seconds: int = CORRELATION_WINDOW_SECONDS  # polish pass: reused for prefix runs
     def frame(self, cursor: int) -> ReplayFrame: ...
     def incident(self, incident_id: str) -> IncidentRecord: ...            # LookupError naming ID
     def recommendations_for(self, incident_id: str) -> tuple[ContainmentAction, ...]: ...
 
 def run_scenario(path: Path, *, window_seconds: int = CORRELATION_WINDOW_SECONDS) -> PipelineResult: ...
+def analyse_events(                                # polish pass: steps 2 to 6 below, no file access
+    events: Sequence[NormalizedEvent],
+    *,
+    source_name: str,
+    issues: Sequence[ReplayIssue] = (),
+    records_seen: int | None = None,               # defaults to len(events)
+    window_seconds: int = CORRELATION_WINDOW_SECONDS,
+) -> PipelineResult: ...
 def export_incident(
     result: PipelineResult, incident_id: str, audit: Sequence[Mapping[str, object]] = ()
 ) -> str: ...                                     # audit items are AuditEntry.as_json() dicts
@@ -388,16 +426,67 @@ def export_incident(
 5. `recommendations`: for each incident record, `recommend_actions(record.incident, record.event_types)`, concatenated in incident order.
 6. `initial_environment(replay.events, [r.incident for r in built.incidents])`.
 
-`frame(cursor)` clamps the cursor to `0..len(events)`, takes `events[:cursor]` in file order and builds `revealed = {event_id}`. It keeps the alerts whose `event_ids ⊆ revealed`, and the incidents and findings whose `event_ids ⊆ revealed`. `replay_time` is the maximum revealed timestamp, or `None` at cursor 0. An incident appears only after all its evidence is revealed. Its `end_time` is then at most `replay_time`, which is why `replay_time` is a valid `executed_at`.
+Polish pass: steps 2 to 6 move into the public `analyse_events`, and `run_scenario` becomes `replay_jsonl` followed by `analyse_events(replay.events, source_name=replay.source_name, issues=replay.issues, records_seen=replay.records_seen, window_seconds=window_seconds)`. The full-scenario result is unchanged by this split.
 
-`sutures` is computed independently of record completeness. The frame walks the `cross_lane_links` of every incident record and finding in `PipelineResult` (not only the revealed ones), keeps each link whose `earlier_event_id` and `later_event_id` are both in `revealed`, and sorts the kept links by the later event's `(timestamp, event_id)`. A link always joins two events of the same Correlation_Result, so a partially revealed group can show sutures but never a suture to another group. For `cascading_failure.jsonl`, whose file order is the six process events, then the seven network events, then the seven heartbeat events:
+**`frame(cursor)` (polish pass, Requirement 14).** The frame is computed from the Prefix_Result, not by filtering the full result:
 
-| Cursor | Last revealed | Sutures | Incident card |
+1. Clamp `cursor` to `0..len(events)` and take `prefix = events[:cursor]` in file order.
+2. `analysis = analyse_events(prefix, source_name=self.source_name, window_seconds=self.window_seconds)`. File-level `issues` stay on the full result; the Prefix_Result has `issues=()` and `records_seen=cursor`. The header status and the Data quality tab keep using the full result.
+3. `alerts`, `incidents` and `findings` are `analysis.alerts`, `analysis.incidents` and `analysis.findings`. Recommendations and the initial environment are read through `analysis`.
+4. `sutures`: every `cross_lane_links` entry of `analysis.incidents` and `analysis.findings`, sorted by the later event's `(timestamp, event_id)`, then `group_id` and `earlier_event_id` as tie-breakers (the current sort key). A link always joins two events of one Prefix_Result group, so no suture joins two groups (9.4).
+5. `replay_time` is the maximum timestamp in `prefix`, or `None` at cursor 0. `time_span` is `(min, max)` of the timestamps of all `self.events`, or `None` when there are none. It is the only value read from events after the cursor (14.2).
+
+Every incident of the Prefix_Result has `end_time <= replay_time`, because its window ends at a revealed event. `replay_time` is therefore still a valid `executed_at`.
+
+`frame` is pure and uncached. Each call runs the analysis on at most `len(events)` events. `app.py` caches frames per `(scenario path, cursor)` (section 5), so Auto-play pays for each prefix once per process. The MCP server never builds frames and keeps reporting full-scenario results (14.18).
+
+Prefix stability. `incident_id` is `INC-{first_event_id}-{window_start}` and `group_id` is `{first_event_id}:{window_start}`. Neither depends on later events, so for the fixtures the same group keeps the same IDs as it grows, and action IDs (`ACT-{incident_id}-{type}`) stay stable across escalation. A prefix can differ from the full run in late-event classification, because the late cutoff is measured from the latest revealed event. That is the intended live behaviour, and none of the fixtures has a late event.
+
+**Cascade_Fixture tuning (polish pass, 14.6, 14.7).** The thresholds come from `DEFAULT_BASELINE_RULES` in `config.py`. Comparisons are inclusive (`value >= warning`, `value >= critical`):
+
+| Rule | Metric | Warning | Critical | Allowed fixture range (WARNING only) |
+|---|---|---|---|---|
+| BL-PROC-CPU | `cpu_pct` | 60 | 85 | 60 to 84 |
+| BL-PROC-SPAWN | `spawn_count` | 5 | 10 | 5 to 9 |
+| BL-NET-CONN | `connection_count` | 20 | 40 | 20 to 39 |
+| BL-NET-BYTES | `bytes_out` | 250000 | 800000 | 250000 to 799999 |
+
+New metric values. Every other field of every line, and all seven heartbeat lines, stay byte-identical:
+
+| Event | `spawn_count` | `cpu_pct` | Before |
 |---|---|---|---|
-| 6 | `cascade-proc-06` | 0 | no |
-| 7 | `cascade-net-01` | 1 (`proc-06 → net-01`, +5.0 s) | no |
-| 14 | `cascade-hb-01` | 2 (adds `net-07 → hb-01`, +4.0 s) | no |
-| 20 | `cascade-hb-07` | 2 | yes |
+| `cascade-proc-01` | 8 | 78 | unchanged |
+| `cascade-proc-02` | 9 | 84 | unchanged |
+| `cascade-proc-03` | 9 | 82 | 10, 89 |
+| `cascade-proc-04` | 9 | 84 | 11, 92 |
+| `cascade-proc-05` | 8 | 80 | 8, 86 |
+| `cascade-proc-06` | 9 | 83 | 12, 95 |
+
+| Event | `connection_count` | `bytes_out` | Before |
+|---|---|---|---|
+| `cascade-net-01` | 24 | 420000 | unchanged |
+| `cascade-net-02` | 27 | 510000 | unchanged |
+| `cascade-net-03` | 31 | 620000 | unchanged |
+| `cascade-net-04` | 34 | 680000 | 34, 710000 |
+| `cascade-net-05` | 36 | 695000 | 38, 830000 |
+| `cascade-net-06` | 37 | 705000 | 42, 920000 |
+| `cascade-net-07` | 38 | 710000 | 45, 1040000 |
+
+Each of the 20 events still raises two alerts, so the full run keeps 40 alerts. The 26 process and network alerts are WARNING. The heartbeat events are unchanged: `cascade-hb-05` (latency 1250 ms) and `cascade-hb-06` and `cascade-hb-07` (latency and 3 misses) raise the 5 CRITICAL alerts, and the other 9 heartbeat alerts are WARNING.
+
+**Cascade escalation by cursor.** File order is the six process events, then the seven network events, then the seven heartbeat events. With the engine ladder (1 source → WARNING; 2 sources → HIGH unless a member alert is critical; 3 or more → CRITICAL):
+
+| Cursor | Last revealed | Prefix_Result | Recommendations | Sutures |
+|---|---|---|---|---|
+| 0 | none | nothing | none | 0 |
+| 1–6 | `cascade-proc-01` … `-06` | 1 WARNING finding `FND-cascade-proc-01-20261201T100000Z` (1 source: process-collector) | none | 0 |
+| 7–13 | `cascade-net-01` … `-07` | 1 HIGH incident `INC-cascade-proc-01-20261201T100000Z` (2 sources, no critical alert) | preserve_evidence, pause_ingestion | 1 (`proc-06 → net-01`, +5.0 s) |
+| 14–17 | `cascade-hb-01` … `-04` | 1 CRITICAL incident, same ID (3 sources) | preserve_evidence, pause_ingestion, isolate_service | 2 (adds `net-07 → hb-01`, +4.0 s) |
+| 18–20 | `cascade-hb-05` … `-07` | 1 CRITICAL incident, same ID; first critical alerts appear | same three | 2 |
+
+The incident title follows the severity ("Correlated high drift on checkout-worker across 2 sources", then "Correlated critical drift … across 3 sources"). The evidence panel shows the amber isolated card for cursors 1 to 6.
+
+For `isolated_anomaly.jsonl` the finding `FND-isolated-net-03-20261201T100028Z` appears at cursor 8 (`isolated-net-03`) and stays to cursor 15. `normal_runtime.jsonl` has no alerts at any cursor.
 
 `export_incident` returns `json.dumps(payload, indent=2, sort_keys=True)` where `payload` holds `note: "correlated, not proven"`, `simulation_only: true`, `incident`, `correlation`, `evidence_events` (evidence order), `alerts`, `recommendations` and `audit_history` (the supplied `AuditEntry.as_json()` dicts in order). Every value comes from `model_dump(mode="json")`. The function reads no clock, so equal inputs give byte-identical output.
 
@@ -406,7 +495,7 @@ Pipeline acceptance on the fixtures (verified against the current engine):
 | Scenario | Events | Alerts | Incidents | Findings | Recommendations |
 |---|---|---|---|---|---|
 | normal_runtime | 15 | 0 | 0 | 0 | 0 |
-| cascading_failure | 20 | 40 | 1 CRITICAL, `INC-cascade-proc-01-20261201T100000Z`, 20 evidence IDs, window 10:00:00Z–10:00:49Z | 0 | 3 |
+| cascading_failure | 20 | 40 (after tuning: 35 WARNING, 5 CRITICAL, all CRITICAL on heartbeat events) | 1 CRITICAL, `INC-cascade-proc-01-20261201T100000Z`, 20 evidence IDs, window 10:00:00Z–10:00:49Z | 0 | 3 |
 | isolated_anomaly | 15 | ≥1, all on `isolated-net-03` | 0 | 1 WARNING `("isolated-net-03",)` | 0 |
 
 ### 5. Autopsy UI
@@ -416,12 +505,12 @@ The `ui/` modules no longer hold unimplemented stubs. All of them render domain 
 | Module | Public functions | Content |
 |---|---|---|
 | `ui/theme.py` (new) | `inject_css()`, `SEVERITY_COLOURS`, `badge_html(label, level)` | Scoped CSS for `.sg-*` classes, hard offset shadows, 2px borders, monospace for IDs |
-| `ui/replay_controls.py` (new) | `next_cursor(command, cursor, total) -> int`, `autoplay_tick(cursor, total)`, `ensure_state(scenario, result)`, `render_replay_controls(result)` | Session-state cursor, Step / Reveal all / Reset, Auto-play fragment |
+| `ui/replay_controls.py` (new) | `next_cursor(command, cursor, total) -> int`, `autoplay_tick(cursor, total)`, `ensure_state(scenario, result)`, `render_replay_controls(result, frame_for=None)` (polish pass: `frame_for`) | Session-state cursor, Step / Reveal all / Reset, Auto-play fragment |
 | `ui/dashboard.py` | `render_header(...)`, `render_kpis(frame)`, `render_event_stream(frame)` | Header, KPI row, live event stream |
 | `ui/incident_timeline.py` | `build_autopsy_figure(frame) -> go.Figure`, `render_autopsy_timeline(frame)` | Three-lane Plotly timeline with sutures |
 | `ui/evidence_panel.py` | `render_evidence_panel(frame) -> IncidentRecord \| None` | Incident selector and evidence, isolated card, or no-incident card |
-| `ui/playbook_panel.py` | `render_playbook(result, record, storage, *, clock)` | Recommendations, approve/reject, before/after, audit table, export |
-| `app.py` | `render_page()`, plus the existing `load_scenario` and `workspace_readiness` | Composition, cached `run_scenario`, cached storage, tabs |
+| `ui/playbook_panel.py` | `render_playbook(result, record, storage, *, clock, frame)` | Recommendations, approve/reject, before/after, audit table, export |
+| `app.py` | `render_page()`, plus the existing `load_scenario` and `workspace_readiness` | Composition, cached `run_scenario`, cached frames per cursor (polish pass), cached storage, tabs |
 
 **Layout.**
 
@@ -436,11 +525,13 @@ The `ui/` modules no longer hold unimplemented stubs. All of them render domain 
 │ │ metrics · badge  ││ heartbeat               ╲Δt +4.0 s ●●●││ Δt links, alerts        │  │
 │ └──────────────────┘└───────────────────────────────────────┘│ CORRELATED, NOT PROVEN  │  │
 │ ┌ Playbook · SIMULATION ONLY ─────────────────────────────────────────────────────────┐ │
-│ │ actions + [Approve and simulate] [Reject] · before/after · audit history · export  │ │
+│ │ actions + [Approve & simulate] [Reject] · before/after · audit history · export    │ │
 └─────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-Column ratios are `[3, 6, 3]`. Panels are `st.container(border=True)` wrapped in `.sg-panel` markup.
+Column ratios are `[1, 2, 1.3]` (polish pass; previously `[3, 6, 3]`), so the evidence panel is wider than a quarter of the row. Panels are `st.container(border=True)` wrapped in `.sg-panel` markup.
+
+**Default scenario (polish pass, 8.15).** `config.py` gains `DEFAULT_SCENARIO = "Cascading Failure"`, which must be a key of `SCENARIO_FILES`. `render_header(..., default=DEFAULT_SCENARIO)` passes `index=options.index(default)` to the `sg_scenario` selectbox, falling back to index 0 when the name is missing. The first run counts as a scenario change, so `ensure_state` reveals all 20 events. The demo path is Reset, then Auto-play.
 
 **Session state** (keys prefixed `sg_`):
 
@@ -452,10 +543,17 @@ Column ratios are `[3, 6, 3]`. Panels are `st.container(border=True)` wrapped in
 | `sg_autoplay` | Auto-play toggle value (widget key) | set to `False` on scenario change, Reset, Reveal all and when the end is reached |
 | `sg_autoplay_stop` | `bool` request to turn Auto-play off on the next run | consumed at the top of the next run |
 | `sg_page_run`, `sg_ticker_seen_run` | full-run counter, and the counter value the ticker last saw | never (monotonic) |
-| `sg_environment` | `SimulatedEnvironment` | scenario changes (set to `initial_environment`) |
-| `sg_action_status` | `dict[action_id, ActionStatus]` | scenario changes |
-| `sg_last_simulation` | `SimulationRecord \| None` | scenario changes |
+| `sg_simulated_actions` | `tuple[ContainmentAction, ...]`, the Session_Simulations in simulation order (polish pass; replaces `sg_environment`) | scenario changes and Reset (set to `()`) |
+| `sg_action_status` | `dict[action_id, ActionStatus]` | scenario changes and Reset (polish pass) |
+| `sg_last_simulation` | `SimulationRecord \| None` | scenario changes and Reset (polish pass) |
 | `sg_operator` | operator text input (default `local-operator`) | never |
+
+Polish-pass rules for the playbook state (Requirement 14.11 to 14.16):
+
+- The current environment is never stored. `current_environment(state, frame)` returns `reapply_simulations(frame.initial_environment, state["sg_simulated_actions"])`. The initial environment comes from the Prefix_Result, so a service an incident targets is `degraded` from the frame where that incident appears.
+- Session statuses are keyed by `action_id`, which is stable across escalation. An action simulated while the incident is HIGH keeps the status `simulated` when the CRITICAL frame recommends the same `action_id` again. Its card shows the final status and no buttons, and only `isolate_service` shows as `proposed`.
+- Reset (the `reset` command in `apply_command`) clears `sg_simulated_actions`, `sg_action_status` and `sg_last_simulation` as well as moving the cursor to 0. Storage is not touched, so the audit history keeps every row, and approving the same `action_id` again after Reset appends new rows (6.7).
+- `executed_at` stays the frame's `replay_time`.
 
 **Replay controls (`ui/replay_controls.py`).**
 
@@ -470,7 +568,7 @@ def autoplay_tick(cursor: int, total: int) -> tuple[int, bool]: ...
     # (next_cursor("step", cursor, total), keep_running). keep_running is False once the result == total.
 ```
 
-- Step, Reveal all and Reset are `st.button`s with `on_click` callbacks that call `next_cursor`. Reset and Reveal all also set `sg_autoplay = False`. Callbacks run before the script body, so writing a widget key there is allowed.
+- Step, Reveal all and Reset are `st.button`s with `on_click` callbacks that call `next_cursor`. Reset and Reveal all also set `sg_autoplay = False`. Reset also clears the Session_Simulations, the action statuses and the latest Simulation_Record (polish pass, 14.15). Callbacks run before the script body, so writing a widget key there is allowed.
 - Auto-play is `st.toggle("Auto-play", key="sg_autoplay")`, disabled when `cursor == total`.
 - The ticker is a fragment created on each run. Its interval depends on the toggle:
 
@@ -495,6 +593,8 @@ Disabled states follow 8.5.
 
 **Caching.** `@st.cache_data(show_spinner=False)` wraps `run_scenario` keyed by the path string. `@st.cache_resource` wraps `SQLiteStorage(resolve_db_path())` plus `initialize()`, keyed by the resolved path string. All pipeline outputs are frozen, so sharing is safe.
 
+Polish pass (14.4, 14.5): `app.py` adds `@st.cache_data(show_spinner=False) _cached_frame(path: str, cursor: int) -> ReplayFrame`, which returns `_cached_analysis(path).frame(cursor)`. `render_replay_controls(result, frame_for)` takes a `frame_for: Callable[[int], ReplayFrame]` (default `result.frame`) and returns the frame for the clamped cursor. `app.py` passes that one frame to `render_kpis`, `render_event_stream`, `render_autopsy_timeline`, `render_evidence_panel` and `render_playbook`, so every panel of a run shows the same Prefix_Result. `ReplayFrame` is a frozen dataclass of frozen models and tuples, so it pickles to an equal value for `st.cache_data`.
+
 **Header source status.** Each of process, network and heartbeat shows "●" with a text label: "ACTIVE" when the scenario has events of that type, "NO DATA" otherwise, and "DEGRADED" when the replay has issues.
 
 **KPI row.** The row uses `frame.events`, `frame.sources`, `frame.alerts`, `frame.incidents` and `frame.findings`. Metric cards use the existing green-shadow styling.
@@ -514,29 +614,33 @@ Disabled states follow 8.5.
   | critical | `#FF3B4F` | x |
 
   Hover shows the event ID, UTC timestamp, host, service and process, measurements and alert IDs.
-- Sutures: one `go.Scatter(mode="lines", line=dict(dash="dash", width=2, color="#FFFFFF"))` per link in `frame.sutures`, from (earlier ts, earlier lane) to (later ts, later lane). A text annotation at the midpoint reads `Δt +{delta:.1f} s`, and the hover names the `group_id`. The UI does not decide which links to draw. `frame.sutures` already holds exactly the links whose two events are revealed, so stitches appear live during playback while the incident card waits for the full evidence (9.3). Links come only from builder output, so no suture can join events of different results (9.4). For the cascade, `cascade-proc-06 → cascade-net-01` (+5.0 s) appears at cursor 7 and `cascade-net-07 → cascade-hb-01` (+4.0 s) at cursor 14.
+- Sutures: one `go.Scatter(mode="lines", line=dict(dash="dash", width=3, color="#00FF66"))` per link in `frame.sutures` (polish pass; previously width 2 in `#FFFFFF`), from (earlier ts, earlier lane) to (later ts, later lane). A text annotation at the midpoint reads `Δt +{delta:.1f} s` in the monospace font at size 15 (previously 12), and the hover names the `group_id`. The UI does not decide which links to draw. `frame.sutures` holds every cross-lane link of the Prefix_Result's records, so a stitch appears on the same frame as the incident that owns it (9.3). Links come only from builder output, so no suture can join events of different results (9.4). For the cascade, `cascade-proc-06 → cascade-net-01` (+5.0 s) appears at cursor 7 with the HIGH incident and `cascade-net-07 → cascade-hb-01` (+4.0 s) at cursor 14 with the CRITICAL incident.
+- Stitch_Markers (polish pass, 9.9): per suture, one extra `go.Scatter(mode="markers", yaxis="y2", showlegend=False, hoverinfo="skip", meta={"group_id": ..., "role": "stitch"})` with four points at fractions 0.2, 0.4, 0.6 and 0.8 between the endpoints. Marker: `symbol="x-thin"`, `size=8`, `line=dict(width=1.5, color="#00FF66")` (the `x-thin` symbol is drawn by its line only). Critical-alert markers keep `symbol="x"` at size 13 in `#FF3B4F`. `yaxis2` is numeric, `overlaying="y"`, `visible=False`, `fixedrange=True` and has the lane axis range `[-0.5, 2.5]`. Lane `i` of `LANE_CATEGORIES` (heartbeat 0, network 1, process 2) is at `y2 = i`, the same index the Δt annotation already uses. A categorical axis cannot hold points between lanes, which is why the markers use the overlay axis. The suture line traces stay on the categorical axis, so tests that read `trace.y == ("process", "network")` still hold.
+- Size and range (polish pass, 9.8): `FIGURE_HEIGHT = 460` (previously 440). `xaxis.range = [span_start - 2 s, span_end + 2 s]` from `frame.time_span`, set on every frame including partial ones, so the axis does not rescale while stepping. The invisible lane anchor uses `time_span[0]` for its x value.
 - Layout: `plotly_dark` template, `paper_bgcolor`/`plot_bgcolor` `#14141C`. The caption under the chart is "Sutures show correlated evidence, not proven causation."
 - With an empty frame, `render_autopsy_timeline` shows `st.info("Press Step, Reveal all or Auto-play to reveal events.")` instead of a chart.
 
 **Evidence panel.**
 
-- With incidents: `st.selectbox("Incident", [r.incident.incident_id ...], key="sg_incident")`. The panel shows the severity badge (`CRITICAL` text on `#FF3B4F`, `HIGH` on `#FF6B35`), title, window and `correlation_window_seconds`, shared keys as monospace `key=value` chips, rule IDs, the `explanations` list, cross-lane links as `earlier → later · Δt +S s`, and an alert dataframe (alert ID, rule, observed, baseline, severity). It ends with the `sg-note` box "CORRELATED, NOT PROVEN: shared keys and timing show a candidate relationship, not proof of origin."
+- With incidents: `st.selectbox("Incident", [r.incident.incident_id ...], key="sg_incident")`. The panel shows the severity badge (`CRITICAL` text on `#FF3B4F`, `HIGH` on `#FF6B35`), title, window and `correlation_window_seconds`, shared keys as monospace `key=value` chips, rule IDs, the `explanations` list, cross-lane links as `earlier → later · Δt +S s`, and an alert dataframe (alert ID, rule, observed, baseline, severity). Polish pass (10.1): the alert dataframe sits inside `st.expander(f"Alerts ({len(record.alerts)})", expanded=False)`. The count is live because `record` comes from the Prefix_Result: 14 at cursor 7, 28 at cursor 14 and 40 at cursor 20. It ends with the `sg-note` box "CORRELATED, NOT PROVEN: shared keys and timing show a candidate relationship, not proof of origin."
+- Probable sequence (polish pass, 10.6, 10.7): each step reads `{event_type} · {first_event_id} · {first_seen UTC} · T+{S} s`. A pure helper `incident_offset_text(step, start_time) -> str` computes `S = (step.first_seen - start_time).total_seconds()`, rounds it to one decimal and drops a trailing `.0` (`f"T+{round(s, 1):g} s"`), so the full cascade shows T+0 s, T+17 s and T+34 s. It replaces the current "+{offset_seconds:.1f} s" suffix, which is the offset from the previous step. `SequenceStep.offset_seconds` and the builder's explanation text are unchanged.
 - Findings only: an amber `.sg-card-amber` "ISOLATED SIGNAL, NOT ESCALATED" with the finding ID, event IDs, rule IDs and the finding's Isolated_Signal_Text. The card shows neither the correlation engine's explanations nor the "CORRELATED, NOT PROVEN" note (10.3).
 - Neither: a green `.sg-card-green` "No correlated incident · event N of M revealed".
 
 **Playbook panel.** It is shown below the three columns when an incident is selected. Otherwise it shows "No containment recommended" (with "isolated signal, not escalated" when findings exist).
 
 - Each recommendation card shows the action type, `policy_rule_id`, rationale, a `SIMULATION ONLY` tag and the session status.
-- `if st.button("Approve and simulate", key=f"approve-{action_id}")`:
+- Polish pass: the recommendations come from `frame.recommendations_for(incident_id)`, that is from the Prefix_Result. At cursors 7 to 13 the cascade shows two cards (preserve_evidence, pause_ingestion), and from cursor 14 three.
+- `if st.button("Approve & simulate", key=f"approve-{action_id}")` (polish pass: label shortened from "Approve and simulate", which was truncated; the key is unchanged):
   1. `decision = ApprovalDecision(actor=operator, approved=True, decided_at=clock())`.
-  2. `approved, record = approve_and_simulate(action, env, decision, executed_at=frame.replay_time)`.
-  3. `storage.save_incident(incident)`, then `record_action(approved)`, then `record_action(record.action, before_state=..., after_state=...)`.
-  4. Only after all three succeed, update `sg_environment`, `sg_action_status` and `sg_last_simulation`, then call `st.rerun()`.
-- "Reject" does the same with `approved=False` through `decide`, records the rejected action, and leaves the environment unchanged.
+  2. `env = current_environment(state, frame)` (the frame's initial environment with the Session_Simulations re-applied), then `approved, record = approve_and_simulate(action, env, decision, executed_at=frame.replay_time)`.
+  3. `storage.save_incident(frame.incident(id).incident)` (the Prefix_Result incident, so a later decision on the escalated incident upserts the CRITICAL version, 14.16), then `record_action(approved)`, then `record_action(record.action, before_state=..., after_state=...)`.
+  4. Only after all three succeed, append `record.action` to `sg_simulated_actions` and update `sg_action_status` and `sg_last_simulation`, then call `st.rerun()`.
+- "Reject" does the same with `approved=False` through `decide`, records the rejected action, and leaves `sg_simulated_actions` unchanged.
 - `StorageError`, `ApprovalRequiredError` and `ValueError` are caught around this block, shown with `st.error`, and session state is not updated (11.10).
 - Before/after table: target service `state`, `ingestion_paused` and `evidence_preserved`, as columns "Before" and "After (simulated)".
-- Audit history: `storage.list_actions(incident_id=...)` as a dataframe with sequence, action ID, type, status, actor (`approved_by`/`rejected_by`/`requested_by`), `executed_at` and outcome.
-- `st.download_button("Export incident JSON", export_incident(result, id, audit), file_name=f"{id}.json", mime="application/json")`.
+- Audit history: `storage.list_actions(incident_id=...)` as a dataframe with the columns Sequence, Status, Action ID, Action type, Actor (`approved_by`/`rejected_by`/`requested_by`), Executed at (UTC) and Outcome, in that order. Polish pass (11.8): Status moves from fourth to second column, because one approval writes an `approved` row and a `simulated` row with the same action ID and type, and with Status further right the two rows looked identical in a narrow table.
+- `st.download_button("Export incident JSON", export_incident(frame.analysis, id, audit), file_name=f"{id}.json", mime="application/json")`. Polish pass (11.9): the export uses the Prefix_Result, so it matches the severity and evidence on screen.
 
 **Tabs.** "Autopsy" is new. "Event records" keeps the existing table, filter and normalized export. "Data quality" keeps the existing replay quality report and adds three tables: late events, conflicts and invalid events from `result.report`. The Kiro readiness expander and footer remain, with the footer text updated to drop "pre-Kiro". `app.load_scenario` and `app.workspace_readiness` keep their signatures for `tests/test_app_smoke.py`.
 
@@ -722,6 +826,19 @@ For all generated `CorrelatedIncident` values and `ContainmentAction` values (an
 
 **Validates: Requirements 6.6, 6.7, 6.8, 6.9**
 
+### Property 5: A replay frame equals a fresh analysis of the revealed prefix
+
+For all bounded generated event sequences `E` and all cursors `k` from 0 to `len(E)`, let `full = analyse_events(E, source_name="prop")` and `fresh = analyse_events(E[:k], source_name="prop")`. Then `full.frame(k)` has:
+
+- `events == E[:k]`, and `replay_time` equal to the latest timestamp in `E[:k]`, or `None` when `k == 0`;
+- `alerts`, `incidents` and `findings` equal to `fresh.alerts`, `fresh.incidents` and `fresh.findings`;
+- `sutures` equal to every `cross_lane_links` entry of `fresh.incidents` and `fresh.findings`, sorted by the later event's `(timestamp, event_id)`, then `group_id` and `earlier_event_id`;
+- `time_span` equal to the earliest and latest timestamps of all of `E` (`None` when `E` is empty).
+
+A second call `full.frame(k)` returns an equal frame. The event strategy is `tests/strategies_drift.py`, with services from three values so that groups grow, split and change severity as `k` increases.
+
+**Validates: Requirements 7.6, 7.7, 14.1, 14.2, 14.3, 13.13**
+
 ## Error Handling
 
 | Condition | Where | Behaviour |
@@ -733,6 +850,8 @@ For all generated `CorrelatedIncident` values and `ContainmentAction` values (an
 | Decision on a non-proposed action | policy engine | `InvalidTransitionError` naming action and status |
 | Simulate without `approved` status, or a non-approving decision in `approve_and_simulate` | policy engine | `ApprovalRequiredError`, environment unchanged |
 | `executed_at` non-UTC or before `created_at`; target not in environment | policy engine | `ValueError` naming action |
+| `reapply_simulations` given an action whose status is not `simulated` (polish pass) | policy engine | `ApprovalRequiredError` naming the action, nothing applied |
+| `reapply_simulations` target absent from the environment (polish pass) | policy engine | Action skipped, environment otherwise re-applied |
 | Storage used before `initialize` | storage | `StorageError("call initialize() first")` |
 | Action for an unsaved incident | storage | `StorageError` naming `incident_id` |
 | Missing or unreadable scenario | pipeline | `PipelineResult` with a file-level issue and empty outputs |
@@ -751,6 +870,7 @@ All Hypothesis tests use `@settings(max_examples=50)`, bounded strategies, no sl
 - `tests/test_policy_properties.py`: Property 2.
 - `tests/test_incident_properties.py`: Property 3.
 - `tests/test_storage_properties.py`: Property 4.
+- `tests/test_pipeline_prefix_properties.py` (polish pass): Property 5.
 
 **Unit tests:**
 
@@ -769,8 +889,8 @@ All Hypothesis tests use `@settings(max_examples=50)`, bounded strategies, no sl
   - The three fixture rows of the acceptance table.
   - The missing-file path, and a fixture copy in `tmp_path` with a malformed line and a `bool` metric.
   - Repeat-run equality.
-  - `frame` clamping, the reveal rule and `replay_time`.
-  - Progressive sutures: the cascade cursor table above (6 → 0 sutures, 7 → 1, 14 → 2, 20 → 2 plus the incident), and no suture ever joins two `group_id`s.
+  - `frame` clamping, the reveal rule and `replay_time`. Polish pass: the reveal rule is the prefix rule of Requirement 14.1.
+  - Progressive sutures and escalation: the cascade escalation table above (6 → 0 sutures and the WARNING finding, 7 → 1 suture and the HIGH incident, 14 → 2 and CRITICAL, 20 → 2 and CRITICAL), and no suture ever joins two `group_id`s of the frame's own Prefix_Result.
   - `alert_level`, lookups, and `export_incident` byte-stable output containing the note and audit history.
 - `tests/test_ui_pure.py`:
   - `next_cursor` for each command and bound.
@@ -790,6 +910,28 @@ All Hypothesis tests use `@settings(max_examples=50)`, bounded strategies, no sl
   - `ensure_repo_on_path` on a list without the root inserts it at index 0, is idempotent, and returns the directory that holds `config.py`.
   - `runpy.run_path(<absolute path>, run_name="stitchguard_mcp_probe")` with `chdir` to `tmp_path` exposes an `mcp` object with the four tools. Because of `run_name`, it does not start the stdio loop.
   - Read-only behaviour (no `database` import), and no module outside `mcp_server/` imports `mcp`.
+
+**Polish pass: existing tests that encode the old reveal rule or the old fixture severities.** These assertions fail once frames come from the Prefix_Result or once the fixture is tuned, and are rewritten in task group 7 (names as in the current files):
+
+| File | Test | Old assertion | New assertion |
+|---|---|---|---|
+| `tests/test_pipeline.py` | `test_frame_reveals_records_only_when_all_their_events_are_revealed` | frame alerts, incidents and findings are the full result filtered to revealed IDs | they equal `analyse_events(result.events[:cursor], ...)`; rename to `test_frame_matches_a_fresh_analysis_of_the_prefix` |
+| `tests/test_pipeline.py` | `test_cascade_incident_and_isolated_finding_appear_on_their_last_event` | `cascade.frame(19).incidents == ()` | the cascade incident is present from cursor 7; the isolated part (finding first at cursor 8) is kept |
+| `tests/test_pipeline.py` | `test_cascade_sutures_appear_progressively_before_the_incident` | `frame(7).incidents == ()` and `frame(14).incidents == ()` | same suture pairs, with a HIGH incident at 7 and 13 and a CRITICAL incident at 14 and 20; rename to `..._with_the_escalating_incident` |
+| `tests/test_pipeline.py` | `test_no_suture_joins_two_correlation_groups` | group membership from the full `result.report` | group membership from `frame.analysis.report` |
+| `tests/test_pipeline.py` | `test_alert_level_reports_the_strongest_revealed_alert` | `cascade-proc-03` is `"critical"` at cursors 3 and 20 | `cascade-proc-03` is `"warning"`; `cascade-hb-05` is `"none"` at cursor 17 and `"critical"` at 18 |
+| `tests/test_ui_pure.py` | `test_cascade_frame_at_cursor_7_has_one_suture_and_no_incident` | `frame.incidents == ()` | one suture and one HIGH incident; rename to `..._and_a_high_incident` |
+| `tests/test_ui_pure.py` | `test_cascade_full_frame_has_two_labelled_dashed_sutures` | suture style is not checked | also checks width 3, colour `#00FF66`, four `x-thin` stitch markers per suture, label font size 15, height 460 and the fixed x range |
+
+Tests that keep passing unchanged and confirm the fixture tuning did not break the earlier feature: `tests/test_scenario_cascading.py` (one CRITICAL group with all three lanes), `tests/test_scenario_contracts.py` (ordering and one-minute span), `tests/test_incident_builder.py` (cascade ID, title and sequence text), the full-result rows of `tests/test_pipeline.py`, including the malformed-line copy (19 evidence events, still CRITICAL with three sources), and `tests/test_mcp_server.py` (counts `(20, 40, 0, 1, 0, 3)` and the `proc-06 → net-01` link of +5.0 s).
+
+**Polish pass: new tests.**
+
+- `tests/test_cascade_fixture.py`: the tuned metric values, every process and network alert WARNING, 35 WARNING and 5 CRITICAL alerts in the full run with all CRITICAL on heartbeat events, heartbeat lines unchanged, and the escalation table for every cursor 0 to 20 (severity, ID, recommendation types).
+- `tests/test_pipeline.py`: `analyse_events` on the replayed events of each fixture equals `run_scenario` on that file; `time_span` is the full span at every cursor; the isolated finding at cursors 8 to 15 only; normal has no alerts at any cursor.
+- `tests/test_policy_engine.py`: `reapply_simulations` for each effect, order, the already-present case, the absent-target skip and the non-`simulated` error.
+- `tests/test_ui_pure.py`: timeline style and range, `incident_offset_text` (0, 17 and 34 seconds give "T+0 s", "T+17 s" and "T+34 s"; 4.5 seconds gives "T+4.5 s"), `audit_rows` column order, Reset clearing the Session_Simulations through `apply_command`, `current_environment` re-applying a HIGH-time simulation on the CRITICAL frame, and `action_status` keeping a HIGH-time status after escalation.
+- `tests/test_app_autopsy_smoke.py`: a first run with no selection shows "Cascading Failure", `INC-cascade-proc-01-20261201T100000Z` and an "Alerts (40)" expander; the "Approve & simulate" buttons exist; and the existing per-scenario checks.
 
 **Environment note.** On this machine `plotly` and `mcp` are not installed, so `tests/test_app_smoke.py` currently fails at collection with `ModuleNotFoundError: plotly`. The other 115 tests pass. Both packages are, or will be, in `requirements.txt`, which CI installs. Local runs need `pip install -r requirements.txt`.
 

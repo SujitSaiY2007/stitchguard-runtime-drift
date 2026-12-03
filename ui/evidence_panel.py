@@ -5,9 +5,11 @@ detection or correlation and never changes a severity. It has three states:
 
 - At least one Incident_Record revealed: an incident selector and the selected
   record's evidence (severity badge, ID, title, window, shared keys, rule IDs,
-  probable sequence, explanations, cross-lane links with Δt and the alert
-  table), ending with the "CORRELATED, NOT PROVEN" note. Any revealed isolated
-  findings follow as amber cards.
+  probable sequence with each step's "T+S s" offset from the incident start,
+  explanations, cross-lane links with Δt, and the alert table inside a
+  collapsed "Alerts (N)" expander), ending with the always-visible
+  "CORRELATED, NOT PROVEN" note. Any revealed isolated findings follow as
+  amber cards.
 - Only Isolated_Findings revealed: one amber "ISOLATED SIGNAL, NOT ESCALATED"
   card per finding with its event IDs, rule IDs and Isolated_Signal_Text. No
   incident card, no correlation explanations and no correlated note.
@@ -23,12 +25,13 @@ from __future__ import annotations
 
 import html
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from typing import Literal
 
 import streamlit as st
 
 from core.event_schema import DriftAlert
-from core.incident_builder import CrossLaneLink, IncidentRecord, IsolatedFinding
+from core.incident_builder import CrossLaneLink, IncidentRecord, IsolatedFinding, SequenceStep
 from core.pipeline import ReplayFrame
 from ui.replay_controls import format_utc
 from ui.theme import badge_html
@@ -41,7 +44,9 @@ __all__ = [
     "PANEL_KEY",
     "PanelState",
     "alert_rows",
+    "alerts_expander_label",
     "finding_card_html",
+    "incident_offset_text",
     "incident_summary_html",
     "link_text",
     "no_incident_card_html",
@@ -126,6 +131,25 @@ def link_text(link: CrossLaneLink) -> str:
     )
 
 
+def incident_offset_text(step: SequenceStep, start_time: datetime) -> str:
+    """Return the Incident_Offset of ``step`` as ``"T+S s"``.
+
+    S is ``step.first_seen - start_time`` in seconds, rounded to one decimal,
+    with a trailing ".0" dropped: 17.0 s gives "T+17 s" and 4.5 s "T+4.5 s".
+    It differs from ``step.offset_seconds``, which is measured from the
+    previous step.
+    """
+    seconds = round((step.first_seen - start_time).total_seconds(), 1)
+    # Same text as f"{seconds:g}" for incident windows (<= 300 s), without exponent notation.
+    text = f"{int(seconds)}" if seconds.is_integer() else f"{seconds:.1f}"
+    return f"T+{text} s"
+
+
+def alerts_expander_label(record: IncidentRecord) -> str:
+    """Return the alert expander title ``"Alerts (N)"`` for the record's alerts."""
+    return f"Alerts ({len(record.alerts)})"
+
+
 def alert_rows(alerts: Sequence[DriftAlert]) -> list[dict[str, object]]:
     """Return one table row per alert: alert ID, rule ID, observed, baseline and severity."""
     return [
@@ -159,9 +183,9 @@ def incident_summary_html(record: IncidentRecord) -> str:
     rules = _chips(correlation.rule_ids)
     steps = [
         f"{_esc(step.event_type.value)} · {_esc(step.first_event_id)} · "
-        f"{_esc(format_utc(step.first_seen))}"
-        + ("" if index == 0 else f" · +{step.offset_seconds:.1f} s")
-        for index, step in enumerate(record.sequence)
+        f"{_esc(format_utc(step.first_seen))} · "
+        f"{_esc(incident_offset_text(step, incident.start_time))}"
+        for step in record.sequence
     ]
     explanations = [_esc(text) for text in correlation.explanations]
     links = [
@@ -244,12 +268,13 @@ def _render_incident(incidents: Sequence[IncidentRecord]) -> IncidentRecord | No
         return None
 
     _html(incident_summary_html(record))
-    _html(_section("Alerts", ""))
-    rows = alert_rows(record.alerts)
-    if rows:
-        st.dataframe(rows, hide_index=True)
-    else:
-        st.caption("No alert records were supplied for this incident.")
+    with st.expander(alerts_expander_label(record), expanded=False):
+        rows = alert_rows(record.alerts)
+        if rows:
+            st.dataframe(rows, hide_index=True)
+        else:
+            st.caption("No alert records were supplied for this incident.")
+    # The note stays outside the expander so it is always visible.
     _html(note_html())
     return record
 

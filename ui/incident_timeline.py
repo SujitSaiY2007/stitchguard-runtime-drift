@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import html
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import NamedTuple
 
@@ -38,14 +38,23 @@ from ui.theme import (
 
 __all__ = [
     "EMPTY_STATE_MESSAGE",
+    "FIGURE_HEIGHT",
+    "LANE_AXIS_RANGE",
     "LANE_CATEGORIES",
     "MARKER_STYLES",
     "MarkerStyle",
+    "STITCH_FRACTIONS",
+    "STITCH_SYMBOL",
     "SUTURE_CAPTION",
+    "SUTURE_COLOUR",
+    "SUTURE_LABEL_FONT_SIZE",
     "SUTURE_LEGEND_NAME",
+    "SUTURE_WIDTH",
     "X_AXIS_TITLE",
+    "X_PADDING",
     "Y_AXIS_TITLE",
     "build_autopsy_figure",
+    "lane_index",
     "render_autopsy_timeline",
     "suture_label",
 ]
@@ -62,8 +71,25 @@ Y_AXIS_TITLE = "Signal source (lane)"
 SUTURE_CAPTION = "Sutures show correlated evidence, not proven causation."
 EMPTY_STATE_MESSAGE = "Press Step, Reveal all or Auto-play to reveal events."
 SUTURE_LEGEND_NAME = "Suture (correlated, not proven)"
-SUTURE_COLOUR = TEXT
-FIGURE_HEIGHT = 440
+SUTURE_COLOUR = SEVERITY_COLOURS["healthy"]
+SUTURE_WIDTH = 3
+SUTURE_LABEL_FONT_SIZE = 15
+FIGURE_HEIGHT = 460
+X_PADDING = timedelta(seconds=2)
+"""Padding added before the first and after the last scenario timestamp on the x-axis."""
+
+STITCH_SYMBOL = "x-thin"
+STITCH_FRACTIONS: tuple[float, ...] = (0.2, 0.4, 0.6, 0.8)
+"""Positions of the Stitch_Markers along each suture, as fractions of its length."""
+STITCH_SIZE = 8
+STITCH_LINE_WIDTH = 1.5
+LANE_AXIS_RANGE: tuple[float, float] = (-0.5, len(LANE_CATEGORIES) - 0.5)
+"""Range shared by the categorical lane axis ``y`` and the numeric overlay ``yaxis2``.
+
+On a category axis Plotly places category ``i`` of ``categoryarray`` at ``i``, so
+with the same range lane heartbeat sits at 0, network at 1 and process at 2 on
+both axes, and the stitch markers on ``yaxis2`` fall on the suture lines on ``y``.
+"""
 
 
 class MarkerStyle(NamedTuple):
@@ -92,6 +118,11 @@ _LEVEL_TEXT: Mapping[AlertLevel, str] = MappingProxyType(
 def suture_label(delta_seconds: float) -> str:
     """Return the suture label ``"Δt +S s"`` with S to one decimal place."""
     return f"Δt +{delta_seconds:.1f} s"
+
+
+def lane_index(lane: str) -> int:
+    """Return the numeric position of ``lane`` on both lane axes (heartbeat 0 … process 2)."""
+    return LANE_CATEGORIES.index(lane)
 
 
 def _plot_time(timestamp: datetime) -> datetime:
@@ -158,7 +189,7 @@ def _suture_hover(link: CrossLaneLink) -> str:
 
 def _lane_anchor(frame: ReplayFrame) -> go.Scatter:
     """Invisible trace with one point per lane, so every lane exists even when empty."""
-    anchor_x = _plot_time(frame.events[0].timestamp) if frame.events else None
+    anchor_x = _plot_time(frame.time_span[0]) if frame.time_span is not None else None
     return go.Scatter(
         x=[anchor_x] * len(LANE_CATEGORIES),
         y=list(LANE_CATEGORIES),
@@ -195,8 +226,31 @@ def _marker_trace(
     )
 
 
+def _stitch_trace(
+    link: CrossLaneLink, x0: datetime, x1: datetime, lane0: str, lane1: str
+) -> go.Scatter:
+    """Four thin-cross Stitch_Markers along one suture, on the numeric overlay axis ``y2``."""
+    y0, y1 = lane_index(lane0), lane_index(lane1)
+    return go.Scatter(
+        x=[x0 + (x1 - x0) * fraction for fraction in STITCH_FRACTIONS],
+        y=[y0 + (y1 - y0) * fraction for fraction in STITCH_FRACTIONS],
+        yaxis="y2",
+        mode="markers",
+        name="stitch",
+        showlegend=False,
+        hoverinfo="skip",
+        marker={
+            "symbol": STITCH_SYMBOL,
+            "size": STITCH_SIZE,
+            "color": SUTURE_COLOUR,
+            "line": {"width": STITCH_LINE_WIDTH, "color": SUTURE_COLOUR},
+        },
+        meta={"group_id": link.group_id, "role": "stitch"},
+    )
+
+
 def _add_sutures(figure: go.Figure, frame: ReplayFrame) -> None:
-    """Draw one dashed line and one midpoint ``Δt`` label per link in ``frame.sutures``."""
+    """Draw one dashed line, its Stitch_Markers and a midpoint ``Δt`` label per suture."""
     lookup = _first_seen(frame.events)
     drawn = 0
     for link in frame.sutures:
@@ -216,22 +270,23 @@ def _add_sutures(figure: go.Figure, frame: ReplayFrame) -> None:
                 name=SUTURE_LEGEND_NAME,
                 legendgroup="sutures",
                 showlegend=drawn == 0,
-                line={"dash": "dash", "width": 2, "color": SUTURE_COLOUR},
+                line={"dash": "dash", "width": SUTURE_WIDTH, "color": SUTURE_COLOUR},
                 hovertext=[hover, hover],
                 hovertemplate="%{hovertext}<extra></extra>",
                 meta={"group_id": link.group_id},
             )
         )
+        figure.add_trace(_stitch_trace(link, x0, x1, lane0, lane1))
         figure.add_annotation(
             x=x0 + (x1 - x0) / 2,
             # Category axes place annotations by category index (heartbeat=0, network=1, ...).
-            y=(LANE_CATEGORIES.index(lane0) + LANE_CATEGORIES.index(lane1)) / 2,
+            y=(lane_index(lane0) + lane_index(lane1)) / 2,
             text=suture_label(link.delta_seconds),
             hovertext=hover,
             showarrow=False,
-            font={"family": MONO_FONT, "color": TEXT, "size": 12},
+            font={"family": MONO_FONT, "color": TEXT, "size": SUTURE_LABEL_FONT_SIZE},
             bgcolor=BACKGROUND,
-            bordercolor=TEXT,
+            bordercolor=SUTURE_COLOUR,
             borderwidth=1,
             borderpad=3,
         )
@@ -247,10 +302,14 @@ def build_autopsy_figure(frame: ReplayFrame) -> go.Figure:
       critical: green circles, amber diamonds and red crosses, with legend text.
       Hover shows the event ID, UTC timestamp, source, host, service and process
       IDs, measurements and alert IDs.
-    - One dashed suture per link in ``frame.sutures``, from the earlier event's
-      marker to the later one, with a ``Δt +S s`` label at the midpoint and the
-      ``group_id`` on hover. No other links are drawn.
-    - The x-axis is event time in UTC.
+    - One 3-pixel dashed green suture per link in ``frame.sutures``, from the
+      earlier event's marker to the later one, with a ``Δt +S s`` label (monospace,
+      size 15) at the midpoint and the ``group_id`` on hover. No other links are drawn.
+    - Per suture, one legend-less trace of four ``x-thin`` Stitch_Markers at 20%,
+      40%, 60% and 80% of its length, on the invisible numeric overlay axis
+      ``yaxis2`` whose lane positions match the categorical lane axis.
+    - The x-axis is event time in UTC, fixed to the Scenario_Time_Span with
+      2 seconds of padding at each end. The figure is 460 pixels tall.
     """
     alert_ids = _alert_ids_by_event(frame)
     by_level: dict[AlertLevel, list[NormalizedEvent]] = {level: [] for level in MARKER_STYLES}
@@ -272,6 +331,15 @@ def build_autopsy_figure(frame: ReplayFrame) -> go.Figure:
         "tickfont": {"family": MONO_FONT, "color": TEXT},
     }
     title_font = {"family": SANS_FONT, "color": MUTED_TEXT}
+    xaxis: dict[str, object] = {
+        **axis_common,
+        "type": "date",
+        "title": {"text": X_AXIS_TITLE, "font": title_font},
+    }
+    x_range = _x_range(frame)
+    if x_range is not None:
+        # Fixed to the whole scenario, so the axis keeps its range while the cursor moves.
+        xaxis["range"] = x_range
     figure.update_layout(
         template="plotly_dark",
         paper_bgcolor=SURFACE,
@@ -295,22 +363,35 @@ def build_autopsy_figure(frame: ReplayFrame) -> go.Figure:
             "bgcolor": SURFACE,
             "font": {"family": SANS_FONT, "color": TEXT},
         },
-        xaxis={
-            **axis_common,
-            "type": "date",
-            "title": {"text": X_AXIS_TITLE, "font": title_font},
-        },
+        xaxis=xaxis,
         yaxis={
             **axis_common,
             "title": {"text": Y_AXIS_TITLE, "font": title_font},
             "type": "category",
             "categoryorder": "array",
             "categoryarray": list(LANE_CATEGORIES),
-            "range": [-0.5, len(LANE_CATEGORIES) - 0.5],
+            "range": list(LANE_AXIS_RANGE),
             "fixedrange": True,
+        },
+        yaxis2={
+            "type": "linear",
+            "overlaying": "y",
+            "range": list(LANE_AXIS_RANGE),
+            "visible": False,
+            "fixedrange": True,
+            "showgrid": False,
+            "zeroline": False,
         },
     )
     return figure
+
+
+def _x_range(frame: ReplayFrame) -> list[datetime] | None:
+    """Scenario_Time_Span with ``X_PADDING`` at each end, or ``None`` for an empty scenario."""
+    if frame.time_span is None:
+        return None
+    start, end = frame.time_span
+    return [_plot_time(start) - X_PADDING, _plot_time(end) + X_PADDING]
 
 
 def render_autopsy_timeline(frame: ReplayFrame) -> None:

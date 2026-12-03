@@ -10,8 +10,9 @@ import pytest
 
 from core.correlation_engine import CorrelationReport
 from core.event_schema import ActionType, EventType, Severity
-from core.pipeline import PipelineResult, export_incident, run_scenario
+from core.pipeline import PipelineResult, analyse_events, export_incident, run_scenario
 from core.policy_engine import ServiceState
+from core.replay_engine import replay_jsonl
 from tests.scenario_helpers import SCENARIO_DIR
 
 SCENARIOS = ("normal_runtime", "cascading_failure", "isolated_anomaly")
@@ -132,8 +133,8 @@ def test_malformed_line_and_bool_metric_stay_visible_and_valid_events_are_analys
 ) -> None:
     """Validates: Requirements 7.4."""
     lines = (SCENARIO_DIR / "cascading_failure.jsonl").read_text(encoding="utf-8").splitlines()
-    assert '"cpu_pct":89' in lines[2]
-    lines[2] = lines[2].replace('"cpu_pct":89', '"cpu_pct":true')
+    assert '"cpu_pct":82' in lines[2]
+    lines[2] = lines[2].replace('"cpu_pct":82', '"cpu_pct":true')
     lines.insert(3, '{"event_id": "broken-line"')
     path = tmp_path / "cascade_degraded.jsonl"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -183,41 +184,49 @@ def test_frame_cursor_is_clamped(results: dict[str, PipelineResult]) -> None:
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
-def test_frame_reveals_records_only_when_all_their_events_are_revealed(
+def test_frame_matches_a_fresh_analysis_of_the_prefix(
     name: str, results: dict[str, PipelineResult]
 ) -> None:
-    """Validates: Requirements 7.6."""
+    """Validates: Requirements 7.6, 14.1, 14.2, 14.3."""
     result = results[name]
     for cursor in range(len(result.events) + 1):
         frame = result.frame(cursor)
-        assert frame.events == result.events[:cursor]
-        revealed = {event.event_id for event in frame.events}
-
-        assert frame.alerts == tuple(
-            alert for alert in result.alerts if revealed.issuperset(alert.event_ids)
+        prefix = result.events[:cursor]
+        fresh = analyse_events(
+            prefix,
+            source_name=result.source_name,
+            records_seen=cursor,
+            window_seconds=result.window_seconds,
         )
-        assert frame.incidents == tuple(
-            record
-            for record in result.incidents
-            if revealed.issuperset(record.incident.evidence_event_ids)
-        )
-        assert frame.findings == tuple(
-            finding for finding in result.findings if revealed.issuperset(finding.event_ids)
-        )
+        assert frame.events == prefix
+        assert frame.analysis == fresh
+        assert frame.alerts == fresh.alerts
+        assert frame.incidents == fresh.incidents
+        assert frame.findings == fresh.findings
+        assert frame.recommendations == fresh.recommendations
+        assert frame.initial_environment == fresh.initial_environment
+        assert frame.analysis.issues == ()
+        assert frame.analysis.records_seen == cursor
+        assert frame == result.frame(cursor)
 
         if cursor == 0:
             assert frame.replay_time is None
         else:
             assert frame.replay_time == max(event.timestamp for event in frame.events)
+        timestamps = [event.timestamp for event in result.events]
+        assert frame.time_span == (min(timestamps), max(timestamps))
 
 
 def test_cascade_incident_and_isolated_finding_appear_on_their_last_event(
     results: dict[str, PipelineResult],
 ) -> None:
-    """Validates: Requirements 7.6."""
+    """Validates: Requirements 7.6, 14.9, 14.10, 14.17."""
     cascade = results["cascading_failure"]
-    assert cascade.frame(19).incidents == ()
-    assert [r.incident.incident_id for r in cascade.frame(20).incidents] == [CASCADE_INCIDENT_ID]
+    assert cascade.frame(6).incidents == ()
+    for cursor in range(7, 21):
+        assert [r.incident.incident_id for r in cascade.frame(cursor).incidents] == [
+            CASCADE_INCIDENT_ID
+        ]
     assert cascade.frame(7).replay_time == _utc(10, 0, 17)
 
     isolated = results["isolated_anomaly"]
@@ -225,6 +234,87 @@ def test_cascade_incident_and_isolated_finding_appear_on_their_last_event(
     assert isolated.frame(7).alerts == ()
     assert [f.finding_id for f in isolated.frame(8).findings] == [ISOLATED_FINDING_ID]
     assert isolated.frame(8).alerts == isolated.alerts
+
+
+# --- Prefix analysis ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_analyse_events_on_replayed_events_equals_run_scenario(
+    name: str, results: dict[str, PipelineResult]
+) -> None:
+    """Validates: Requirements 7.2, 14.1."""
+    replay = replay_jsonl(SCENARIO_DIR / f"{name}.jsonl")
+    analysed = analyse_events(
+        replay.events,
+        source_name=replay.source_name,
+        issues=replay.issues,
+        records_seen=replay.records_seen,
+    )
+    assert analysed == results[name]
+
+
+def test_cascade_time_span_is_the_full_scenario_span_at_every_cursor(
+    results: dict[str, PipelineResult],
+) -> None:
+    """Validates: Requirements 7.6, 14.2."""
+    result = results["cascading_failure"]
+    span = (_utc(10, 0, 0), _utc(10, 0, 49))
+    assert result.frame(0).time_span == span
+    assert result.frame(0).replay_time is None
+    for cursor in range(1, 21):
+        assert result.frame(cursor).time_span == span, cursor
+
+
+def test_isolated_finding_appears_from_cursor_8_and_never_as_an_incident(
+    results: dict[str, PipelineResult],
+) -> None:
+    """Validates: Requirements 14.17, 2.7."""
+    result = results["isolated_anomaly"]
+    assert len(result.events) == 15
+    for cursor in range(16):
+        frame = result.frame(cursor)
+        expected = [ISOLATED_FINDING_ID] if cursor >= 8 else []
+        assert [finding.finding_id for finding in frame.findings] == expected, cursor
+        assert frame.incidents == (), cursor
+        assert frame.recommendations == (), cursor
+
+
+def test_normal_runtime_has_no_alerts_at_any_cursor(
+    results: dict[str, PipelineResult],
+) -> None:
+    """Validates: Requirements 7.10, 14.1."""
+    result = results["normal_runtime"]
+    for cursor in range(len(result.events) + 1):
+        frame = result.frame(cursor)
+        assert frame.alerts == (), cursor
+        assert frame.incidents == (), cursor
+        assert frame.findings == (), cursor
+        assert frame.sutures == (), cursor
+
+
+def test_frame_recommendations_and_environment_come_from_the_prefix(
+    results: dict[str, PipelineResult],
+) -> None:
+    """Validates: Requirements 7.6, 14.1, 14.9."""
+    result = results["cascading_failure"]
+
+    before = result.frame(6)
+    assert before.recommendations == ()
+    target = before.initial_environment.get(HOST, SERVICE)
+    assert target is not None
+    assert target.state == ServiceState.HEALTHY
+
+    after = result.frame(7)
+    assert [action.action_type for action in after.recommendations] == [
+        ActionType.PRESERVE_EVIDENCE,
+        ActionType.PAUSE_INGESTION,
+    ]
+    assert after.recommendations != result.recommendations
+    assert {action.created_at for action in after.recommendations} == {_utc(10, 0, 17)}
+    target = after.initial_environment.get(HOST, SERVICE)
+    assert target is not None
+    assert target.state == ServiceState.DEGRADED
 
 
 # --- Sutures ----------------------------------------------------------------
@@ -237,23 +327,29 @@ def _suture_pairs(result: PipelineResult, cursor: int) -> list[tuple[str, str, f
     ]
 
 
-def test_cascade_sutures_appear_progressively_before_the_incident(
+def _severities(result: PipelineResult, cursor: int) -> list[Severity]:
+    return [record.incident.severity for record in result.frame(cursor).incidents]
+
+
+def test_cascade_sutures_appear_progressively_with_the_escalating_incident(
     results: dict[str, PipelineResult],
 ) -> None:
-    """Validates: Requirements 7.7, 13.10."""
+    """Validates: Requirements 7.7, 13.10, 14.9, 14.10."""
     result = results["cascading_failure"]
     first = ("cascade-proc-06", "cascade-net-01", 5.0)
     second = ("cascade-net-07", "cascade-hb-01", 4.0)
 
     assert _suture_pairs(result, 6) == []
+    assert _severities(result, 6) == []
     assert _suture_pairs(result, 7) == [first]
-    assert result.frame(7).incidents == ()
+    assert _severities(result, 7) == [Severity.HIGH]
     assert result.frame(7).sources == (EventType.PROCESS, EventType.NETWORK)
     assert _suture_pairs(result, 13) == [first]
+    assert _severities(result, 13) == [Severity.HIGH]
     assert _suture_pairs(result, 14) == [first, second]
-    assert result.frame(14).incidents == ()
+    assert _severities(result, 14) == [Severity.CRITICAL]
     assert _suture_pairs(result, 20) == [first, second]
-    assert len(result.frame(20).incidents) == 1
+    assert _severities(result, 20) == [Severity.CRITICAL]
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -262,15 +358,15 @@ def test_no_suture_joins_two_correlation_groups(
 ) -> None:
     """Validates: Requirements 7.7."""
     result = results[name]
-    group_of = {
-        event_id: group.group_id
-        for group in result.report.results
-        for event_id in group.event_ids
-    }
     timestamp_of = {event.event_id: event.timestamp for event in result.events}
 
     for cursor in range(len(result.events) + 1):
         frame = result.frame(cursor)
+        group_of = {
+            event_id: group.group_id
+            for group in frame.analysis.report.results
+            for event_id in group.event_ids
+        }
         revealed = {event.event_id for event in frame.events}
         for link in frame.sutures:
             assert {link.earlier_event_id, link.later_event_id} <= revealed
@@ -286,14 +382,17 @@ def test_no_suture_joins_two_correlation_groups(
 def test_alert_level_reports_the_strongest_revealed_alert(
     results: dict[str, PipelineResult],
 ) -> None:
-    """Validates: Requirements 7.6."""
+    """Validates: Requirements 7.6, 14.6."""
     cascade = results["cascading_failure"]
     full = cascade.frame(20)
     assert full.alert_level("cascade-proc-01") == "warning"
-    assert full.alert_level("cascade-proc-03") == "critical"
+    assert full.alert_level("cascade-proc-03") == "warning"
+    assert full.alert_level("cascade-hb-05") == "critical"
     assert full.alert_level("unknown-event") == "none"
     assert cascade.frame(2).alert_level("cascade-proc-03") == "none"
-    assert cascade.frame(3).alert_level("cascade-proc-03") == "critical"
+    assert cascade.frame(3).alert_level("cascade-proc-03") == "warning"
+    assert cascade.frame(17).alert_level("cascade-hb-05") == "none"
+    assert cascade.frame(18).alert_level("cascade-hb-05") == "critical"
 
     normal = results["normal_runtime"].frame(15)
     assert {normal.alert_level(event.event_id) for event in normal.events} == {"none"}

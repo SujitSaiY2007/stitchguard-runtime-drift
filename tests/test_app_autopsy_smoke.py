@@ -15,7 +15,14 @@ import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
 
-from config import DATA_DIR, DB_PATH_ENV_VAR, IN_MEMORY_DB, SCENARIO_FILES, resolve_db_path
+from config import (
+    DATA_DIR,
+    DB_PATH_ENV_VAR,
+    DEFAULT_SCENARIO,
+    IN_MEMORY_DB,
+    SCENARIO_FILES,
+    resolve_db_path,
+)
 from core.incident_builder import contains_forbidden_wording
 
 # Run after every other test; see tests/conftest.py for why.
@@ -27,6 +34,8 @@ CASCADE_INCIDENT_ID = "INC-cascade-proc-01-20261201T100000Z"
 CORRELATED_NOTE = "CORRELATED, NOT PROVEN"
 ISOLATED_TITLE = "ISOLATED SIGNAL, NOT ESCALATED"
 NO_INCIDENT_TITLE = "No correlated incident"
+CURSOR_KEY = "sg_cursor"
+AUTOPSY_RATIOS = (1, 2, 1.3)
 
 DbSnapshot = tuple[bool, dict[str, tuple[int, int]]]
 
@@ -98,3 +107,60 @@ def test_each_scenario_renders_its_evidence_card_without_error(
         assert "INC-" not in text
 
     assert _db_snapshot() == in_memory_db, "the smoke test must not create or touch data/*.sqlite3"
+
+
+def _expander_labels(at: AppTest) -> list[str]:
+    return [str(expander.label) for expander in at.expander]
+
+
+def _button_labels(at: AppTest) -> list[str]:
+    return [str(button.label) for button in at.button]
+
+
+def test_first_run_selects_the_cascade_fully_revealed(in_memory_db: DbSnapshot) -> None:
+    """Validates: Requirements 8.12, 8.15, 10.1, 11.2, 13.15."""
+    at = AppTest.from_file(str(APP_PATH), default_timeout=60)
+    at.run()
+    assert not at.exception, [exception.value for exception in at.exception]
+
+    assert at.selectbox(key=SCENARIO_KEY).value == DEFAULT_SCENARIO == "Cascading Failure"
+    assert at.session_state[CURSOR_KEY] == 20
+    text = _page_text(at)
+    assert "event 20 of 20" in text
+    assert CASCADE_INCIDENT_ID in text
+    assert "Alerts (40)" in _expander_labels(at)
+    assert "Approve & simulate" in _button_labels(at)
+
+    weights = [column.weight for column in at.columns]
+    total = sum(AUTOPSY_RATIOS)
+    expected = [ratio / total for ratio in AUTOPSY_RATIOS]
+    assert any(
+        weights[index : index + 3] == pytest.approx(expected) for index in range(len(weights))
+    ), weights
+    assert _db_snapshot() == in_memory_db
+
+
+def test_reset_then_step_to_cursor_7_shows_the_high_incident(in_memory_db: DbSnapshot) -> None:
+    """Validates: Requirements 14.5, 14.9, 10.1, 13.15."""
+    at = AppTest.from_file(str(APP_PATH), default_timeout=60)
+    at.run()
+    at.button(key="sg_reset").click().run()
+    assert not at.exception, [exception.value for exception in at.exception]
+    assert at.session_state[CURSOR_KEY] == 0
+    for _ in range(7):
+        at.button(key="sg_step").click().run()
+        assert not at.exception, [exception.value for exception in at.exception]
+
+    assert at.session_state[CURSOR_KEY] == 7
+    text = _page_text(at)
+    assert "event 7 of 20" in text
+    assert CASCADE_INCIDENT_ID in text
+    assert '<span class="sg-badge sg-badge-high">HIGH</span>' in text
+    assert '<span class="sg-badge sg-badge-critical">CRITICAL</span>' not in text
+    assert "Alerts (14)" in _expander_labels(at)
+    # KPI row comes from the same prefix frame: 7 events and 14 alerts revealed.
+    metrics = {str(metric.label): str(metric.value) for metric in at.metric}
+    assert metrics["EVENTS RECEIVED"] == "7"
+    assert metrics["ACTIVE ALERTS"] == "14"
+    assert metrics["INCIDENTS"] == "1"
+    assert _db_snapshot() == in_memory_db

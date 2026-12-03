@@ -382,6 +382,14 @@ def _target_key(action: ContainmentAction) -> tuple[str, str]:
     return host_id, service_id
 
 
+def _with_effect(target: SimulatedService, action: ContainmentAction) -> SimulatedService | None:
+    """Return ``target`` with the action's effect applied, or ``None`` if already present."""
+    field_name, value, _label = _effect(action)
+    if getattr(target, field_name) == value:
+        return None
+    return SimulatedService.model_validate({**target.model_dump(), field_name: value})
+
+
 def simulate(
     action: ContainmentAction, environment: SimulatedEnvironment, *, executed_at: datetime
 ) -> SimulationRecord:
@@ -432,15 +440,15 @@ def simulate(
             f"service_id={service_id} is not in the simulated environment"
         )
 
-    field_name, value, label = _effect(action)
-    if getattr(target, field_name) == value:
+    label = _effect(action)[2]
+    updated = _with_effect(target, action)
+    if updated is None:
         after = environment
         outcome = (
             f"{SIMULATION_PREFIX}{service_id} already marked {label} in the in-app model; "
             f"no change recorded. {_NO_HOST_CHANGE}"
         )
     else:
-        updated = SimulatedService.model_validate({**target.model_dump(), field_name: value})
         after = environment.with_service(updated)
         outcome = (
             f"{SIMULATION_PREFIX}{service_id} marked {label} in the in-app model. "
@@ -481,3 +489,41 @@ def approve_and_simulate(
         )
     approved = decide(action, decision)
     return approved, simulate(approved, environment, executed_at=executed_at)
+
+
+def reapply_simulations(
+    environment: SimulatedEnvironment, actions: Sequence[ContainmentAction]
+) -> SimulatedEnvironment:
+    """Re-apply the effects of already simulated actions to an environment.
+
+    Used to carry the Session_Simulations onto the initial environment of a new
+    Replay_Frame. Every action must be ``simulated`` (output of ``simulate``); this
+    is checked for all actions before any effect is applied. Effects are applied in
+    sequence order with the same effect table as ``simulate``. An effect that is
+    already present is a no-op, and an action whose target entry is absent from
+    ``environment`` is skipped. The function is pure and reads no clock.
+
+    Args:
+        environment: The environment to start from, usually a frame's initial one.
+        actions: ``simulated`` actions in simulation order.
+
+    Returns:
+        A new environment with every applicable effect applied.
+
+    Raises:
+        ApprovalRequiredError: An action status is not ``simulated``.
+    """
+    for action in actions:
+        if action.status != ActionStatus.SIMULATED:
+            raise ApprovalRequiredError(
+                f"action {action.action_id} requires approval (status {action.status.value})"
+            )
+    current = environment
+    for action in actions:
+        target = current.get(*_target_key(action))
+        if target is None:
+            continue
+        updated = _with_effect(target, action)
+        if updated is not None:
+            current = current.with_service(updated)
+    return current

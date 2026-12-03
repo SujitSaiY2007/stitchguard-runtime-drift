@@ -43,6 +43,10 @@ SCENARIO_FILES: dict[str, Path] = {
     "Isolated Anomaly": SCENARIOS_DIR / "isolated_anomaly.jsonl",
 }
 
+# Scenario selected when a session starts. Must be a key of SCENARIO_FILES; the
+# first run reveals all of its events, so Reset then Auto-play replays the escalation.
+DEFAULT_SCENARIO = "Cascading Failure"
+
 SCENARIO_DESCRIPTIONS: dict[str, str] = {
     "Normal Runtime": "Healthy process, network, and heartbeat observations.",
     "Cascading Failure": (

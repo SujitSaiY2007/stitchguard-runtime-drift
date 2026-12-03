@@ -40,6 +40,7 @@ __all__ = [
     "STREAM_HEIGHT",
     "SourceStatus",
     "data_state_messages",
+    "default_scenario_index",
     "kpi_values",
     "metrics_text",
     "render_data_state",
@@ -196,6 +197,13 @@ def stream_rows(frame: ReplayFrame) -> tuple[str, ...]:
     )
 
 
+def default_scenario_index(options: Sequence[str], default: str | None) -> int:
+    """Return the select index of ``default`` in ``options``, or 0 when it is absent or None."""
+    if default is not None and default in options:
+        return list(options).index(default)
+    return 0
+
+
 def data_state_messages(result: PipelineResult) -> tuple[tuple[DataStateLevel, str], ...]:
     """Return the empty and degraded state messages for a scenario, in display order."""
     messages: list[tuple[DataStateLevel, str]] = []
@@ -243,6 +251,7 @@ def render_header(
     *,
     descriptions: Mapping[str, str] | None = None,
     subtitle: str = "",
+    default: str | None = None,
 ) -> tuple[str, PipelineResult]:
     """Render the header and return the selected scenario name and its analysis.
 
@@ -250,6 +259,8 @@ def render_header(
     (key ``sg_scenario``), the per-source status and, below it, the SIMULATION
     ONLY banner. ``load`` turns a scenario name into a ``PipelineResult`` (the
     app passes the cached ``run_scenario``); any error it raises propagates.
+    ``default`` is the scenario selected before the user picks one; when it is
+    ``None`` or not listed, the first scenario is selected.
 
     Raises:
         ValueError: ``scenarios`` is empty.
@@ -257,6 +268,7 @@ def render_header(
     options = list(scenarios)
     if not options:
         raise ValueError("render_header needs at least one scenario")
+    default_index = default_scenario_index(options, default)
     with st.container(key="sg_panel_header"):
         brand_col, select_col, status_col = st.columns([4, 3, 3], vertical_alignment="center")
         with brand_col:
@@ -265,6 +277,7 @@ def render_header(
             selected = st.selectbox(
                 "Scenario",
                 options,
+                index=default_index,
                 key=SCENARIO_KEY,
                 help="Synthetic, version-controlled JSONL fixture to replay.",
             )
