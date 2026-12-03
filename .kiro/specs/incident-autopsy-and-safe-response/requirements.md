@@ -1,0 +1,266 @@
+# Requirements Document
+
+## Introduction
+
+This feature completes StitchGuard end to end. It starts where the drift-and-correlation-engine feature stops: that feature's `CorrelationReport` and its `CorrelationResult` records are the only input to incident construction. The feature realizes SPEC-05 (SG-05.1 to SG-05.6) and SPEC-06 (SG-06.1 to SG-06.6) and follows every document in `.kiro/steering/`.
+
+It adds six parts, in this order:
+
+1. An incident builder (`core/incident_builder.py`) that turns each HIGH or CRITICAL `CorrelationResult` into a `CorrelatedIncident` with a deterministic ID, ordered evidence, alert IDs and a "probable sequence" explanation. WARNING results become "isolated signal, not escalated" findings and never become incidents.
+2. A policy simulator (`core/policy_engine.py`) with a rule table that recommends `ContainmentAction` records. A recommended action is simulated only after explicit approval, and the simulation changes only an in-memory `SimulatedEnvironment`.
+3. Audit storage (`database/storage.py`) on the standard-library `sqlite3` module, with tables for incidents and actions.
+4. A pipeline (`core/pipeline.py`) whose `run_scenario(path)` returns everything the UI shows.
+5. An "Autopsy" command-center UI in Streamlit in the near-black neobrutalist style of `ui-design.md`.
+6. A droppable MCP server (`mcp_server/stitchguard_mcp.py`) that exposes read-only analysis tools to Kiro.
+
+`core/event_schema.py` stays unchanged. Its `CorrelatedIncident` and `ContainmentAction` models already carry every field this feature needs.
+
+Correlation is a hypothesis. No output of this feature states or implies that one event caused another. Every containment action is an application-level rehearsal and never touches the host.
+
+## Glossary
+
+- **Correlation_Report**: the `CorrelationReport` returned by `correlate_events` in `core/correlation_engine.py`.
+- **Correlation_Result**: one `CorrelationResult` in a Correlation_Report, with fields `group_id`, `severity`, `sources`, `event_ids`, `alert_ids`, `shared_keys`, `window_start`, `window_end`, `time_deltas`, `rule_ids`, `explanations` and `window_seconds`.
+- **Incident_Builder**: the `build_incidents` function in `core/incident_builder.py`.
+- **Incident**: a `CorrelatedIncident` from `core/event_schema.py`.
+- **Incident_Record**: a frozen model that pairs one Incident with its Correlation_Result, its member alerts, its Sequence_Steps and its Cross_Lane_Links.
+- **Isolated_Finding**: a frozen record built from a WARNING Correlation_Result and labelled "isolated signal, not escalated". It is never an Incident.
+- **First_Evidence_Event**: the earliest event of a Correlation_Result by `(timestamp, event_id)`. It is the first observation in the probable sequence and is never labelled a root cause.
+- **Sequence_Step**: one entry of the probable sequence: an event type, the ID and timestamp of its first event in the group, and its offset in seconds from the previous step.
+- **Cross_Lane_Link**: a `TimeDelta` of a Correlation_Result whose two events have different event types. The UI draws it as a Suture.
+- **Suture**: a dashed line in the Autopsy timeline that joins the two events of a Cross_Lane_Link and is labelled with Δt.
+- **Forbidden_Wording**: any case-insensitive whole-word match of "cause", "caused", "causes" or "causing", or the phrase "root cause". The word "because" is not Forbidden_Wording.
+- **Policy_Rule**: one row of the policy rule table: `rule_id`, the severities it applies to, the event types it requires, the `ActionType` it recommends and a one-line rationale.
+- **Policy_Engine**: the recommendation and simulation functions in `core/policy_engine.py`.
+- **Simulated_Environment**: an immutable in-memory model of services and their states (`healthy`, `degraded`, `isolated`), ingestion flag and evidence-preserved flag. It has no link to any real host.
+- **Approval_Decision**: an explicit record of a human decision (actor, approved or not, decision time).
+- **Simulation_Record**: the result of one simulation: the SIMULATED action, the Simulated_Environment before, and the Simulated_Environment after.
+- **Host_API**: any module or call that can reach the operating system, processes, files, network or shell, including `subprocess`, `os`, `os.system`, `os.kill`, `signal`, `socket`, `shutil`, `ctypes`, `multiprocessing`, `importlib`, and the built-ins `__import__`, `eval`, `exec`, `compile` and `open`.
+- **Storage**: the `SQLiteStorage` class in `database/storage.py`.
+- **Pipeline**: the `run_scenario` function in `core/pipeline.py` and the `PipelineResult` it returns.
+- **Replay_Frame**: the view of a PipelineResult after the first N events in file order have been revealed.
+- **Replay_Time**: the latest event timestamp among the revealed events of a Replay_Frame (event time, UTC).
+- **Processing_Time**: wall-clock UTC time read through an injected clock. It is used only for the time an Approval_Decision was made.
+- **Autopsy_UI**: the Streamlit command center rendered by `app.py` and the `ui/` modules.
+- **MCP_Server**: the FastMCP server in `mcp_server/stitchguard_mcp.py`.
+
+## Requirements
+
+### Requirement 1: Incident construction
+
+**User Story:** As an incident responder, I want each multi-source correlation turned into an incident record with ordered evidence and a careful explanation, so that I can see what was linked and why without being told a cause.
+
+#### Acceptance Criteria
+
+1. THE Incident_Builder SHALL accept a Correlation_Report and the sequence of `NormalizedEvent` records it was computed from, and SHALL return a result holding a tuple of Incident_Records and a tuple of Isolated_Findings.
+2. WHEN a Correlation_Result has severity HIGH or CRITICAL, THE Incident_Builder SHALL produce exactly one Incident_Record for it.
+3. THE Incident_Builder SHALL set `incident_id` to `INC-{first_event_id}-{window_start}` where `first_event_id` is the First_Evidence_Event ID and `window_start` is formatted as `YYYYMMDDTHHMMSSZ` in UTC, so that the same Correlation_Result always yields the same `incident_id`.
+4. THE Incident_Builder SHALL set `evidence_event_ids` to the Correlation_Result `event_ids` in the same order (ascending by `(timestamp, event_id)`) and `alert_ids` to the Correlation_Result `alert_ids`.
+5. THE Incident_Builder SHALL copy `severity` from the Correlation_Result without changing it, set `start_time` and `end_time` to `window_start` and `window_end`, set `correlation_window_seconds` to `window_seconds`, set `status` to `open` and leave `causal_status` as `unproven`.
+6. THE Incident_Builder SHALL set `host_id` to the shared host of the Correlation_Result and set `service_id` and `process_id` to those of the First_Evidence_Event.
+7. WHEN the evidence events of an Incident span more than one `service_id` or `process_id`, THE Incident_Builder SHALL name every distinct value in the explanation.
+8. THE Incident_Builder SHALL build one Sequence_Step per distinct event type in the group, ordered by the timestamp of the first event of that type, and SHALL start the explanation with "Probable sequence (correlated, not proven): " followed by the steps, then append the Correlation_Result explanations.
+9. THE Incident_Builder SHALL produce `title` and `explanation` text that contains no Forbidden_Wording.
+10. THE Incident_Builder SHALL record in each Incident_Record the Correlation_Result, the `DriftAlert` records whose IDs are in `alert_ids`, the Sequence_Steps and the Cross_Lane_Links.
+11. IF an event ID of a HIGH or CRITICAL Correlation_Result is missing from the supplied events, THEN THE Incident_Builder SHALL raise `ValueError` naming the event ID and the `group_id`.
+12. IF a HIGH or CRITICAL Correlation_Result has fewer than two event IDs, or a `window_seconds` above the `CorrelatedIncident` limit of 300, THEN THE Incident_Builder SHALL raise `ValueError` naming the `group_id`.
+13. THE Incident_Builder SHALL return Incident_Records sorted by `(start_time, incident_id)`.
+14. THE Incident_Builder SHALL return equal output for equal input regardless of the order of the supplied events, and SHALL read no wall clock.
+
+### Requirement 2: Isolated signal findings
+
+**User Story:** As an incident responder, I want a single-source anomaly shown as an isolated signal, so that I see it without the tool inventing an incident chain.
+
+#### Acceptance Criteria
+
+1. WHEN a Correlation_Result has severity WARNING, THE Incident_Builder SHALL produce exactly one Isolated_Finding for it and SHALL NOT produce an Incident for it.
+2. THE Isolated_Finding SHALL carry `finding_id` (`FND-{first_event_id}-{window_start}` in the format of 1.3), the label "isolated signal, not escalated", severity WARNING, `event_ids`, `alert_ids`, `sources`, the event types present, `shared_keys`, `rule_ids`, `window_start`, `window_end`, the member alerts and an explanation.
+3. THE Isolated_Finding explanation SHALL start with "Isolated signal, not escalated: ", SHALL state that only one source reported drift, and SHALL contain no Forbidden_Wording.
+4. THE Incident_Builder SHALL return Isolated_Findings sorted by `(window_start, finding_id)`.
+5. THE Policy_Engine SHALL produce no recommendation for an Isolated_Finding.
+
+### Requirement 3: Policy recommendations
+
+**User Story:** As an incident responder, I want explained containment recommendations for each incident, so that I can choose a safe response to rehearse.
+
+#### Acceptance Criteria
+
+1. THE Policy_Engine SHALL define the Policy_Rule table as an immutable tuple of frozen records and SHALL accept a replacement table as a parameter.
+2. THE default Policy_Rule table SHALL contain these rules, in this order:
+
+   | Rule_ID | Severities | Required event types | Action | Rationale |
+   |---|---|---|---|---|
+   | PR-PRESERVE-EVIDENCE | high, critical | none | preserve_evidence | Linked evidence should be kept intact before any containment step is rehearsed. |
+   | PR-PAUSE-INGESTION | high, critical | network | pause_ingestion | Outbound network drift is part of the correlated evidence, so pausing the service's work intake in the rehearsal limits further transfer while the evidence is reviewed. |
+   | PR-ISOLATE-SERVICE | critical | none | isolate_service | Critical drift across several sources on one service, so rehearsing isolation shows the containment scope without touching the host. |
+
+3. WHEN asked for recommendations for an Incident and the set of event types in its evidence, THE Policy_Engine SHALL return one `ContainmentAction` per Policy_Rule whose severities include the Incident severity and whose required event types are all present, in table order, keeping only the first action of each `ActionType`.
+4. THE Policy_Engine SHALL create each recommended action with `status` `proposed`, `mode` `simulation`, `action_id` `ACT-{incident_id}-{action_type}`, `incident_id` of the Incident, `created_at` equal to the Incident `end_time`, no `executed_at`, `requested_by` `stitchguard-policy`, `rationale` from the Policy_Rule, and `audit_details` holding `policy_rule_id`, `target_host_id`, `target_service_id`, `evidence_count` and `simulation_only` set to true.
+5. THE Policy_Engine SHALL produce recommendations without side effects and SHALL return equal output for equal input.
+6. IF a Policy_Rule has an empty rule ID, no severities or an empty rationale, THEN THE Policy_Engine SHALL raise `ValueError` naming the rule.
+
+### Requirement 4: Approval-gated simulation
+
+**User Story:** As an incident responder, I want a containment action simulated only after I approve it, with the before and after state recorded, so that I can rehearse a response and keep control.
+
+#### Acceptance Criteria
+
+1. THE Policy_Engine SHALL define service states `healthy`, `degraded` and `isolated`, and a Simulated_Environment holding one entry per `(host_id, service_id)` with its state, an ingestion-paused flag and an evidence-preserved flag, sorted by `(host_id, service_id)`.
+2. WHEN building the initial Simulated_Environment from events and Incidents, THE Policy_Engine SHALL add one entry per distinct `(host_id, service_id)` in the events, set the state to `degraded` when an Incident targets that service and to `healthy` otherwise, and set both flags to false.
+3. WHEN given a `proposed` action and an Approval_Decision with `approved` true, THE Policy_Engine SHALL return the action with status `approved` and add `approved_by` and `approval_decided_at` to `audit_details`.
+4. WHEN given a `proposed` action and an Approval_Decision with `approved` false, THE Policy_Engine SHALL return the action with status `rejected` and add `rejected_by` and `approval_decided_at` to `audit_details`.
+5. IF an Approval_Decision is applied to an action whose status is not `proposed`, THEN THE Policy_Engine SHALL raise an error naming the `action_id` and its status.
+6. IF a simulation is requested for an action whose status is not `approved`, THEN THE Policy_Engine SHALL raise an approval-required error naming the `action_id` and SHALL leave the Simulated_Environment unchanged.
+7. WHEN simulating an `approved` action, THE Policy_Engine SHALL return a Simulation_Record whose before state equals the input Simulated_Environment and whose action has status `simulated`, `executed_at` set to the supplied time and an outcome text.
+8. WHEN simulating, THE Policy_Engine SHALL change only the target entry named by `target_host_id` and `target_service_id`: `isolate_service` sets the state to `isolated`, `pause_ingestion` sets the ingestion-paused flag, and `preserve_evidence` sets the evidence-preserved flag.
+9. WHEN the target entry already has the effect of the action, THE Policy_Engine SHALL return an after state equal to the before state and an outcome that says the effect was already present.
+10. THE Policy_Engine SHALL start every outcome with "SIMULATION ONLY: ", state that no host, process, network or service was changed, and never state that anything was really contained, terminated or blocked.
+11. IF the supplied execution time is earlier than the action `created_at`, is not UTC, or the target entry is not in the Simulated_Environment, THEN THE Policy_Engine SHALL raise `ValueError` naming the `action_id`.
+12. THE Policy_Engine SHALL provide a single approve-and-simulate operation that applies an approving Approval_Decision and then simulates, and that raises the approval-required error without simulating when the decision does not approve.
+13. THE Policy_Engine SHALL use event time for `created_at` and `executed_at` and SHALL use Processing_Time only for `approval_decided_at`, read from an injected clock value, never from a wall-clock call inside the module.
+
+### Requirement 5: Simulation-only boundary
+
+**User Story:** As a security reviewer, I want proof that the policy code cannot reach the host, so that a rehearsal can never become a real action.
+
+#### Acceptance Criteria
+
+1. THE Policy_Engine module SHALL import only `__future__`, `collections.abc`, `dataclasses`, `datetime`, `enum`, `typing`, `pydantic` and `core.event_schema`.
+2. THE Policy_Engine module SHALL NOT import or call any Host_API, including through an alias, a nested scope, `__import__` or `importlib`.
+3. THE Policy_Engine SHALL change state only by returning new immutable values and SHALL hold no module-level mutable state.
+4. THE `ContainmentAction` contract SHALL remain unchanged, with no field for a command, script or host payload.
+5. THE Autopsy_UI SHALL label every recommended action, approval control and simulation result "SIMULATION ONLY".
+
+### Requirement 6: Audit storage
+
+**User Story:** As an incident responder, I want incidents and every action decision stored locally, so that the audit history survives a page reload.
+
+#### Acceptance Criteria
+
+1. THE Storage SHALL use only the standard-library `sqlite3` module and SHALL accept a database path as a `Path` or the string `":memory:"`.
+2. THE `config.py` module SHALL provide a default database path under the project `data/` directory and a function that returns the `STITCHGUARD_DB_PATH` environment value when it is set and the default otherwise.
+3. WHEN `initialize` is called, THE Storage SHALL create the parent directory of a file path, create the `incidents` and `actions` tables if absent, enable foreign keys and set the schema version to 1, and repeated calls SHALL leave existing data unchanged.
+4. THE `incidents` table SHALL store `incident_id` as primary key, `severity`, `start_time`, `end_time`, the Incident JSON and a save sequence number.
+5. THE `actions` table SHALL store an append-only sequence number as primary key, `action_id`, `incident_id` as a foreign key to `incidents`, `action_type`, `status`, `mode` constrained to `simulation`, `created_at`, `executed_at`, the action JSON, and nullable before-state and after-state JSON.
+6. WHEN an Incident is saved, THE Storage SHALL insert it, or replace the stored JSON when the `incident_id` already exists.
+7. WHEN an action is recorded, THE Storage SHALL append a new row, so that each status change of the same `action_id` stays in the audit history.
+8. THE Storage SHALL return an Incident from `get_incident` and from `list_incidents` (most recently saved first) that equals the Incident that was saved.
+9. THE Storage SHALL return audit entries from `list_actions`, optionally filtered by `incident_id`, in insertion order, each holding a `ContainmentAction` equal to the one recorded and the before and after state as JSON-safe mappings.
+10. IF an action references an `incident_id` that is not stored, THEN THE Storage SHALL raise a storage error naming the `incident_id`.
+11. IF an operation is called before `initialize`, THEN THE Storage SHALL raise a storage error that says to call `initialize`.
+12. THE Storage SHALL use parameterized queries only, SHALL be safe to share across Streamlit script threads, and SHALL provide `close` and context-manager support.
+13. THE Storage SHALL import only `core.event_schema` from the application and SHALL contain no scoring, correlation, policy or UI logic.
+
+### Requirement 7: Pipeline
+
+**User Story:** As a UI developer, I want one call that returns every analysis result for a scenario, so that the UI holds no detection logic.
+
+#### Acceptance Criteria
+
+1. THE Pipeline SHALL provide `run_scenario(path)` returning a frozen `PipelineResult` with `source_name`, `events`, `issues`, `records_seen`, `alerts`, `report`, `incidents` (Incident_Records), `findings` (Isolated_Findings), `recommendations` and `initial_environment`.
+2. THE Pipeline SHALL replay the file with `replay_jsonl`, derive alerts with `detect_drift` for each valid first-seen event, run `correlate_events`, run the Incident_Builder, request recommendations for each Incident, and build the initial Simulated_Environment.
+3. IF the scenario file is missing or unreadable, THEN THE Pipeline SHALL return a PipelineResult that holds the file-level issue and empty results, without raising.
+4. WHEN a scenario has malformed lines or invalid metric values, THE Pipeline SHALL keep them visible through `issues` and `report.invalid_events` and SHALL analyse the remaining valid events.
+5. THE Pipeline SHALL return equal PipelineResults for repeated runs of the same file.
+6. THE PipelineResult SHALL provide a Replay_Frame for a cursor N, clamped to `0..len(events)`, that holds the first N events in file order, the alerts whose events are all revealed, the Incident_Records and Isolated_Findings whose events are all revealed, and the Replay_Time.
+7. THE PipelineResult SHALL provide lookups of an Incident_Record and of its recommendations by `incident_id`.
+8. THE Pipeline SHALL provide an incident export that returns deterministic JSON text (sorted keys) holding the Incident, its Correlation_Result, its evidence events, its alerts, its recommendations, any supplied audit entries and the note "correlated, not proven".
+9. WHEN `normal_runtime.jsonl` runs, THE Pipeline SHALL return 15 events, no alerts, no Incidents, no Isolated_Findings and no recommendations.
+10. WHEN `cascading_failure.jsonl` runs, THE Pipeline SHALL return 20 events and exactly one CRITICAL Incident whose evidence covers process, network and heartbeat events, whose Sequence_Steps are ordered process, network, heartbeat, and whose recommendations are `preserve_evidence`, `pause_ingestion` and `isolate_service`.
+11. WHEN `isolated_anomaly.jsonl` runs, THE Pipeline SHALL return 15 events, no Incidents, no recommendations and exactly one Isolated_Finding, with severity WARNING and event IDs `("isolated-net-03",)`.
+12. THE Pipeline SHALL NOT import Streamlit, Plotly or the Storage.
+
+### Requirement 8: Autopsy command-center shell
+
+**User Story:** As an incident responder, I want a dense command center with deterministic replay controls, so that I can step through a scenario and see the state at each point.
+
+#### Acceptance Criteria
+
+1. THE Autopsy_UI SHALL obtain analysis results only from `run_scenario` and SHALL NOT import `core.baseline_detector`, `core.sliding_window`, `correlate_events`, `build_incidents` or the recommendation function.
+2. THE Autopsy_UI SHALL render a header with the product name, a REPLAY mode badge, a scenario select listing the three scenarios, a per-source status for process, network and heartbeat, and a "SIMULATION ONLY" banner.
+3. THE Autopsy_UI SHALL provide Play, Step and Reset controls whose cursor lives in `st.session_state`: Play reveals all remaining events, Step reveals the next event, and Reset reveals none.
+4. WHEN the selected scenario changes, THE Autopsy_UI SHALL set the cursor to reveal all events and reset the Simulated_Environment to the scenario's initial environment.
+5. THE Autopsy_UI SHALL show the cursor position as "event N of M" and the Replay_Time in UTC, and SHALL disable Step and Play when all events are revealed and Reset when none are.
+6. THE Autopsy_UI SHALL replay with no timers, sleeps or background threads, so that the same sequence of control clicks always shows the same state.
+7. THE Autopsy_UI SHALL show a KPI row for the current Replay_Frame: events received, sources represented, active alerts, incidents and isolated signals.
+8. THE Autopsy_UI SHALL show a live event stream on the left with the source, UTC timestamp, event ID, host, service and process IDs, measurements and an alert badge for each revealed event.
+9. THE Autopsy_UI SHALL arrange the Autopsy tab as event stream on the left, Autopsy timeline in the centre, evidence panel on the right and playbook below, and SHALL keep "Event records" and "Data quality" tabs, the data-quality tab also listing late events, conflicts and invalid events from the Correlation_Report.
+10. THE Autopsy_UI SHALL use the `ui-design.md` tokens (background `#0B0B0F`, surface `#14141C`, 2px borders, hard offset shadows, monospace for IDs, timestamps and values, amber `#FFB020`, orange `#FF6B35`, red `#FF3B4F`, green `#00FF66`) through CSS scoped to `sg-` class names.
+11. WHEN a scenario has no valid events or has replay issues, THE Autopsy_UI SHALL show an empty or degraded state message instead of failing.
+
+### Requirement 9: Autopsy timeline
+
+**User Story:** As an incident responder, I want a timeline that stitches correlated events across sources, so that I can see the probable sequence at a glance.
+
+#### Acceptance Criteria
+
+1. THE Autopsy_UI SHALL render the Autopsy timeline as a Plotly figure with three swimlanes in the fixed order process, network, heartbeat, all present even when a lane is empty, and UTC event time on the x-axis.
+2. THE Autopsy timeline SHALL show one marker per revealed event, coloured green for no alert, amber for a warning alert and red for a critical alert, and SHALL also distinguish these by marker symbol and legend text.
+3. THE Autopsy timeline SHALL draw each Cross_Lane_Link of each revealed Incident_Record and Isolated_Finding as a dashed Suture between the two event markers, labelled "Δt +S s" where S is `delta_seconds` with one decimal.
+4. THE Autopsy timeline SHALL draw no Suture between events that are not in the same Correlation_Result.
+5. THE Autopsy timeline SHALL show the event ID, UTC timestamp, entity IDs, measurements and alert IDs on hover, label both axes with units, and carry the caption "Sutures show correlated evidence, not proven causation."
+6. THE Autopsy timeline figure SHALL be built by a function that takes a Replay_Frame and returns a Plotly figure without calling Streamlit.
+7. WHEN no events are revealed, THE Autopsy_UI SHALL show an empty-state message instead of the figure.
+
+### Requirement 10: Evidence panel
+
+**User Story:** As an incident responder, I want the evidence behind each link in one panel, so that I can judge the correlation myself.
+
+#### Acceptance Criteria
+
+1. WHEN at least one Incident_Record is revealed, THE Autopsy_UI SHALL show an evidence panel with an incident selector, a severity badge with text and colour, `incident_id`, title, window, shared keys, rule IDs, explanations, the Cross_Lane_Links with Δt, and an alert table with alert ID, rule ID, observed value, baseline value and severity.
+2. THE evidence panel SHALL show the visible note "CORRELATED, NOT PROVEN: shared keys and timing are evidence of a relationship, not proof of root cause."
+3. WHEN only Isolated_Findings are revealed, THE Autopsy_UI SHALL show an amber card titled "ISOLATED SIGNAL, NOT ESCALATED" with the finding event IDs, rule IDs and explanation, and SHALL show no incident card.
+4. WHEN no Incident_Record or Isolated_Finding is revealed, THE Autopsy_UI SHALL show a green "No correlated incident" card that states the cursor position.
+5. THE Autopsy_UI SHALL never display "Root Cause Confirmed" or any Forbidden_Wording.
+
+### Requirement 11: Playbook panel
+
+**User Story:** As an incident responder, I want to approve, simulate and audit a recommended action from the console, so that I can rehearse a response with a record of what I did.
+
+#### Acceptance Criteria
+
+1. WHEN an Incident_Record is selected, THE Autopsy_UI SHALL show each recommended action with its action type, Policy_Rule ID, rationale, status and a "SIMULATION ONLY" label.
+2. THE Autopsy_UI SHALL show an operator name input with the default "local-operator", and an "Approve and simulate" button and a "Reject" button for each `proposed` action.
+3. WHEN "Approve and simulate" is clicked, THE Autopsy_UI SHALL call the approve-and-simulate operation with the current Simulated_Environment, the Replay_Time as execution time and the UTC wall clock as decision time, save the Incident, record the approved action and the simulated action with before and after state, and only then store the new Simulated_Environment in `st.session_state`.
+4. WHEN "Reject" is clicked, THE Autopsy_UI SHALL apply a rejecting Approval_Decision, save the Incident and record the rejected action, and SHALL leave the Simulated_Environment unchanged.
+5. THE Autopsy_UI SHALL simulate only inside a button click handler, so that a rerun without a click never simulates.
+6. WHEN an action has been simulated or rejected in the session, THE Autopsy_UI SHALL show its final status instead of its buttons.
+7. THE Autopsy_UI SHALL show a before-and-after table of the target service state, ingestion flag and evidence flag for the latest Simulation_Record.
+8. THE Autopsy_UI SHALL show an audit history table from Storage for the selected Incident with sequence, action ID, action type, status, actor, execution time and outcome.
+9. THE Autopsy_UI SHALL offer an "Export incident JSON" download of the Pipeline incident export, including the audit history, named `{incident_id}.json`.
+10. IF a Storage operation fails, THEN THE Autopsy_UI SHALL show the error and SHALL leave the Simulated_Environment unchanged.
+
+### Requirement 12: MCP server (droppable)
+
+**User Story:** As a developer using Kiro, I want StitchGuard analysis exposed as MCP tools, so that I can query scenarios and incidents from chat.
+
+#### Acceptance Criteria
+
+1. THE MCP_Server SHALL use `FastMCP` from the official `mcp` Python SDK, register the server name "stitchguard" and run over stdio when executed as a module.
+2. THE MCP_Server SHALL expose the tools `list_scenarios`, `analyze_scenario`, `get_incident` and `explain_link`, each returning JSON-safe data.
+3. THE MCP_Server SHALL resolve a scenario argument only against the configured scenario names and file stems, and IF the argument matches none, THEN it SHALL raise an error listing the valid names and SHALL NOT open any other path.
+4. THE `list_scenarios` tool SHALL return each scenario's name, file stem and description.
+5. THE `analyze_scenario` tool SHALL return the event, alert, issue, Incident, Isolated_Finding and recommendation counts and a summary of each Incident and Isolated_Finding.
+6. THE `get_incident` tool SHALL return the Pipeline incident export for the given scenario and `incident_id`, and SHALL raise an error naming the ID when it does not exist.
+7. WHEN `explain_link` receives two event IDs of the same Correlation_Result, THE MCP_Server SHALL return `linked` true, the group, Incident or Isolated_Finding ID, the shared keys, the absolute Δt in seconds and an explanation containing "correlated, not proven".
+8. WHEN `explain_link` receives two known event IDs that are not in the same Correlation_Result, THE MCP_Server SHALL return `linked` false and a reason, and IF an event ID is unknown, THEN it SHALL raise an error naming the ID.
+9. THE MCP_Server SHALL be read-only: it SHALL obtain results only from `run_scenario`, SHALL offer no approval or simulation tool and SHALL not write to Storage.
+10. THE workspace file `.kiro/settings/mcp.json` SHALL register the server as "stitchguard" with command `python` and arguments `-m mcp_server.stitchguard_mcp`.
+11. No module outside `mcp_server/` and its tests SHALL import `mcp_server` or `mcp`, so that dropping this requirement leaves the rest of the feature working.
+
+### Requirement 13: Verification
+
+**User Story:** As a maintainer, I want the new behaviour covered by unit, property and UI smoke tests, so that regressions show up in CI.
+
+#### Acceptance Criteria
+
+1. THE test suite SHALL include unit tests for the Incident_Builder, the Policy_Engine and the Storage, and integration tests for the three scenarios through the Pipeline.
+2. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that an AST scanner flags every generated form of Host_API import or call and that the Policy_Engine module has no finding.
+3. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that no action is simulated without an approving Approval_Decision and that a refused simulation leaves the Simulated_Environment unchanged.
+4. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that every Incident built from generated events has two or more evidence event IDs and that its title and explanation contain no Forbidden_Wording.
+5. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that Incidents and actions survive a Storage round trip unchanged.
+6. THE test suite SHALL include a Streamlit `AppTest` smoke test that runs each of the three scenarios with an in-memory database and asserts no exception and the expected incident, isolated-signal or no-incident card.
+7. THE test suite SHALL include a static test that the UI and `app.py` do not import detection, correlation or incident-construction functions.
+8. WHEN the MCP requirement is implemented, THE test suite SHALL include tests that call each MCP tool and assert its output and its unknown-input errors.
+9. THE existing tests SHALL keep passing, and `ruff check .` and `pytest -q` SHALL pass in CI.

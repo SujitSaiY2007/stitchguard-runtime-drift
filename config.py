@@ -1,5 +1,6 @@
 """Application configuration and repository-relative paths."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 APP_TITLE = "StitchGuard"
@@ -43,4 +44,66 @@ REQUIRED_KIRO_FILES: tuple[str, ...] = (
     ".kiro/hooks/event-contract-validator.json",
     ".kiro/hooks/targeted-test-runner.json",
     ".kiro/hooks/pre-commit-quality-gate.json",
+)
+
+
+@dataclass(frozen=True)
+class BaselineRule:
+    """Threshold rule for one event type and numeric metric.
+
+    ``baseline_value``, ``warning_threshold`` and ``critical_threshold`` are
+    expressed in ``unit``. Thresholds must satisfy
+    ``baseline_value <= warning_threshold <= critical_threshold``.
+    """
+
+    rule_id: str
+    event_type: str
+    metric_name: str
+    unit: str
+    baseline_value: float
+    warning_threshold: float
+    critical_threshold: float
+    rationale: str
+
+    def __post_init__(self) -> None:
+        if self.warning_threshold < self.baseline_value:
+            raise ValueError(
+                f"Rule {self.rule_id}: warning threshold {self.warning_threshold} "
+                f"is below baseline value {self.baseline_value}"
+            )
+        if self.critical_threshold < self.warning_threshold:
+            raise ValueError(
+                f"Rule {self.rule_id}: critical threshold {self.critical_threshold} "
+                f"is below warning threshold {self.warning_threshold}"
+            )
+
+
+DEFAULT_BASELINE_RULES: tuple[BaselineRule, ...] = (
+    BaselineRule(
+        "BL-PROC-CPU", "process", "cpu_pct", "percent", 15, 60, 85,
+        "A healthy service idles at low CPU, and sustained use above 60% leaves little headroom.",
+    ),
+    BaselineRule(
+        "BL-PROC-SPAWN", "process", "spawn_count", "processes per sample", 1, 5, 10,
+        "A healthy service starts about one child process per sample, "
+        "and bursts of five or more indicate unusual fan-out.",
+    ),
+    BaselineRule(
+        "BL-NET-CONN", "network", "connection_count", "connections", 4, 20, 40,
+        "A healthy service holds a handful of connections, and dozens indicate scanning or leakage.",
+    ),
+    BaselineRule(
+        "BL-NET-BYTES", "network", "bytes_out", "bytes per sample", 6000, 250000, 800000,
+        "Healthy egress is a few kilobytes per sample, and hundreds of kilobytes indicate bulk transfer.",
+    ),
+    BaselineRule(
+        "BL-HB-LATENCY", "heartbeat", "latency_ms", "milliseconds", 50, 200, 1000,
+        "A healthy heartbeat answers within tens of milliseconds, "
+        "and a second of delay indicates a stalled service.",
+    ),
+    BaselineRule(
+        "BL-HB-MISSES", "heartbeat", "consecutive_misses", "count", 0, 1, 3,
+        "A healthy service never misses a heartbeat, so any miss is drift "
+        "and three misses indicate an unresponsive service.",
+    ),
 )
