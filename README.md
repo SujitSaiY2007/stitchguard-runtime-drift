@@ -129,7 +129,7 @@ No API keys, secrets, external services, or network integrations are required by
 streamlit run app.py
 ```
 
-The foundation UI loads the three local JSONL scenarios, displays their raw events, and reports whether the Kiro workspace directories and required specification files are present. Engine modules are intentionally not imported by the bootable shell until their specifications are implemented.
+The replay workbench loads the three local JSONL scenarios through a deterministic adapter and Pydantic normalization boundary. It displays an event-time scatter timeline, normalized event records, source filters, a JSON export, and line-level data-quality results. Drift scoring, correlation, incident reconstruction, and policy simulation remain pending for the substantive Kiro phase.
 
 ## 11. Testing and quality checks
 
@@ -140,16 +140,14 @@ ruff check .
 pytest -q
 ```
 
-The test plan covers:
+The current pre-Kiro tests cover:
 
 - Pydantic schema validation and UTC timestamps.
 - Scenario event counts, identifiers, ordering, and linking keys.
-- Deterministic replay invariants.
-- Window boundaries and cross-entity isolation.
-- Incident severity separation between isolated and correlated signals.
-- Simulation-only policy semantics and auditability.
+- Deterministic JSONL replay and line-level parse/validation diagnostics.
+- Missing-file handling and explicit entity-mapping validation.
 
-Property-based tests use Hypothesis to test invariants across generated inputs, not only the three fixed demonstrations.
+The Kiro phase must add and run tests for window boundaries, cross-entity isolation, incident severity separation, and simulation-only policy semantics. Property-based tests should validate the completed pipeline as well as the fixed demonstrations.
 
 ## 12. Repository structure
 
@@ -182,11 +180,13 @@ GitHub Actions runs on every push and pull request. It installs the declared dep
 
 For Streamlit Community Cloud, connect this GitHub repository, select the `main` branch and `app.py` as the entry point. The repository includes its Streamlit theme configuration. No secrets configuration is necessary for deterministic replay. Streamlit Community Cloud deployment is configured in the hosting account; GitHub Actions validates the repository but does not provision that external deployment.
 
-## 14. How Kiro Was Used
+## 14. Kiro workflow and implementation provenance
 
-This repository is organized for Kiro Spec-Driven Development. The `.kiro/steering/` documents define the product, architecture, event contract, coding standards, testing expectations, security boundaries, and UI standards. The six specifications define requirements, design/data flow, task checklists, and validation plans. The project hooks automate focused contract tests, targeted tests, and quality checks during Kiro IDE work.
+This repository is prepared for Kiro Spec-Driven Development. The `.kiro/steering/` documents define the product, architecture, event contract, coding standards, testing expectations, security boundaries, and UI standards. The six specifications define requirements, design/data flow, task checklists, and validation plans. The project hooks are intended to support focused validation during Kiro work.
 
-**Implementation provenance:** This foundation commit establishes the workspace, contracts, fixtures, and bootable shell. The feature-engine tasks are intentionally left for subsequent Kiro IDE sessions, where each spec will be implemented and verified step by step. Do not represent future Kiro execution as completed work. Update this section with concrete implementation evidence (spec tasks completed, hooks run, tests passed, and the Kiro workflows actually used) as those sessions occur.
+**Important provenance distinction:** The replay adapter, event normalizer, replay engine, replay UI increment, and its tests on the pre-Kiro branch were implemented outside Kiro while credits were pending. They are not represented as Kiro-generated. The presence of `.kiro/` files alone is not evidence of Kiro usage.
+
+Kiroween requires a working application built using Kiro. Before submission, Kiro must be used substantively to implement and verify the remaining detector, event-time correlation, incident reconstruction, evidence UI, and safe policy/audit flow. The Kiro phase must also review the replay increment as needed. Record only workflows, hooks, tests, and spec tasks that were actually executed; do not claim future Kiro work as completed.
 
 ## 15. License, scope, and limitations
 
