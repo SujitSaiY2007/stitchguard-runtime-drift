@@ -4,7 +4,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CODE_ROOTS = ("adapters", "core", "database", "ui")
+CODE_ROOTS = ("adapters", "core", "database", "ui", "mcp_server")
 
 
 def test_application_modules_do_not_import_subprocess_or_host_mutation_apis() -> None:

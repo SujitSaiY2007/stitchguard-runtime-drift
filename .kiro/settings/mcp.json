@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "stitchguard": {
+      "command": "python",
+      "args": ["-m", "mcp_server.stitchguard_mcp"],
+      "disabled": false,
+      "autoApprove": ["list_scenarios", "analyze_scenario", "get_incident", "explain_link"]
+    }
+  }
+}

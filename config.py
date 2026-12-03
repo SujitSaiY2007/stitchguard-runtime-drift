@@ -1,5 +1,7 @@
 """Application configuration and repository-relative paths."""
 
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -8,6 +10,32 @@ APP_SUBTITLE = "Cross-Layer Runtime Incident Reconstruction & Safe Policy Respon
 CORRELATION_WINDOW_SECONDS = 60
 PROJECT_ROOT = Path(__file__).resolve().parent
 SCENARIOS_DIR = PROJECT_ROOT / "scenarios"
+
+# Local audit database. The file is ignored by .gitignore (*.sqlite3), and the
+# storage layer creates DATA_DIR on first initialize().
+DATA_DIR = PROJECT_ROOT / "data"
+DEFAULT_DB_PATH = DATA_DIR / "stitchguard_audit.sqlite3"
+DB_PATH_ENV_VAR = "STITCHGUARD_DB_PATH"
+IN_MEMORY_DB = ":memory:"
+
+
+def resolve_db_path(environ: Mapping[str, str] | None = None) -> Path | str:
+    """Return the audit database location.
+
+    Reads only ``STITCHGUARD_DB_PATH``. The value ``":memory:"`` is returned as
+    that string, so the caller gets a private in-memory database. Any other
+    non-blank value is returned as a ``Path``. An unset or blank variable gives
+    ``DEFAULT_DB_PATH``. ``environ`` defaults to ``os.environ`` read at call
+    time, so tests can set the variable after this module is imported.
+    """
+    source = os.environ if environ is None else environ
+    value = source.get(DB_PATH_ENV_VAR)
+    if value is None or not value.strip():
+        return DEFAULT_DB_PATH
+    value = value.strip()
+    if value == IN_MEMORY_DB:
+        return IN_MEMORY_DB
+    return Path(value)
 
 SCENARIO_FILES: dict[str, Path] = {
     "Normal Runtime": SCENARIOS_DIR / "normal_runtime.jsonl",

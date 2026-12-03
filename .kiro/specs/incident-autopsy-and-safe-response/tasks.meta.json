@@ -1,0 +1,371 @@
+{
+  "pbtResults": {
+    "1.3 Write property test for incident evidence and wording": {
+      "status": "passed",
+      "lastRunTimestamp": 1796274991519
+    },
+    "2.4 Write the host-API scanner, shared strategies and property tests for policy isolation and approval": {
+      "status": "passed",
+      "lastRunTimestamp": 1796275771687
+    },
+    "3.2 Write unit and property tests for storage": {
+      "status": "passed",
+      "lastRunTimestamp": 1796275998270
+    }
+  },
+  "executionHistory": {
+    "1.1 Implement the models, wording helpers and `build_incidents`": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274376666
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274386411
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274720236
+      }
+    ],
+    "1.2 Write unit tests for the incident builder and the isolated-signal wording": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274376878
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274730549
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275228635
+      }
+    ],
+    "1.3 Write property test for incident evidence and wording": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274376963
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274731521
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275227701
+      }
+    ],
+    "2.1 Implement the rule table, recommendations and environment models": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377040
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274387491
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274721290
+      }
+    ],
+    "2.2 Implement approval decisions and simulation": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377121
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274732440
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275226780
+      }
+    ],
+    "2.3 Write unit tests for the policy engine": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377197
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275233550
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275807504
+      }
+    ],
+    "2.4 Write the host-API scanner, shared strategies and property tests for policy isolation and approval": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377375
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275234569
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275808209
+      }
+    ],
+    "3.1 Implement the configurable path and `SQLiteStorage`": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377462
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274388360
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274722182
+      }
+    ],
+    "3.2 Write unit and property tests for storage": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377541
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275813309
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276412727
+      }
+    ],
+    "4.1 Implement `run_scenario`, `PipelineResult`, `ReplayFrame` and `export_incident`": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377638
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275235658
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275806475
+      }
+    ],
+    "4.2 Write pipeline integration and frame tests": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377728
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275814307
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276413386
+      }
+    ],
+    "5.1 Implement the theme and replay controls with Auto-play": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377818
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275815352
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276411695
+      }
+    ],
+    "5.2 Implement the Autopsy timeline": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274377905
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276420023
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276847279
+      }
+    ],
+    "5.3 Implement the evidence panel": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378002
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276421517
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276847990
+      }
+    ],
+    "5.4 Implement the playbook panel": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378089
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276421711
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276848561
+      }
+    ],
+    "5.5 Compose the dashboard and app": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378175
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276853794
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796277477414
+      }
+    ],
+    "5.6 Write UI tests, the AppTest smoke test, and run the checkpoint": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378263
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796277482310
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796278363447
+      }
+    ],
+    "6.1 Implement the FastMCP server": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378342
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796278368714
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796278933112
+      }
+    ],
+    "6.2 Test, register and verify the MCP server": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796274378431
+      },
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796278938205
+      }
+    ],
+    "1. Incident builder in core/incident_builder.py": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275228729
+      }
+    ],
+    "2. Policy simulator in core/policy_engine.py": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796275808308
+      }
+    ],
+    "3. Audit storage in database/storage.py": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276412828
+      }
+    ],
+    "4. Pipeline in core/pipeline.py": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796276413538
+      }
+    ],
+    "5. Autopsy command-center UI": [
+      {
+        "executionId": "800a714d-fe9d-4395-8d8b-8fe52276ad85",
+        "chatSessionId": "sess_971bb3ba-bffd-4e5f-b6c8-88204bd22ae3",
+        "timestamp": 1796278363547
+      }
+    ]
+  }
+}
