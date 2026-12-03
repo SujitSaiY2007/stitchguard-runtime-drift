@@ -78,7 +78,7 @@ No reverse dependency is allowed from core, adapters, or database into UI. Avoid
 
 - Prefer standard-library functionality and the declared requirements.
 - No external APIs, remote data collection, or secret configuration in replay mode.
-- No hidden background threads or nondeterministic timers in the deterministic replay path.
+- No background threads or timers in `core/`, `adapters/` or `database/`. A UI-layer timer (for example `st.fragment(run_every=...)` in `ui/` or `app.py`) is allowed only to trigger the same deterministic step function a user can press; it must never change what a step reveals.
 - Keep event-time and processing-time concepts separate.
 - Do not store mutable global application state in core modules.
 - Keep domain types serializable and independent from Streamlit.

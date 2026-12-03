@@ -26,9 +26,12 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 - **Incident_Record**: a frozen model that pairs one Incident with its Correlation_Result, its member alerts, its Sequence_Steps and its Cross_Lane_Links.
 - **Isolated_Finding**: a frozen record built from a WARNING Correlation_Result and labelled "isolated signal, not escalated". It is never an Incident.
 - **First_Evidence_Event**: the earliest event of a Correlation_Result by `(timestamp, event_id)`. It is the first observation in the probable sequence and is never labelled a root cause.
+- **Dominant_Service**: the `service_id` with the most evidence events in a Correlation_Result, with ties broken by ascending alphabetical order.
+- **Dominant_Process**: the `process_id` with the most evidence events among the events of the Dominant_Service, with ties broken by ascending alphabetical order.
 - **Sequence_Step**: one entry of the probable sequence: an event type, the ID and timestamp of its first event in the group, and its offset in seconds from the previous step.
-- **Cross_Lane_Link**: a `TimeDelta` of a Correlation_Result whose two events have different event types. The UI draws it as a Suture.
-- **Suture**: a dashed line in the Autopsy timeline that joins the two events of a Cross_Lane_Link and is labelled with Δt.
+- **Cross_Lane_Link**: a `TimeDelta` of a Correlation_Result whose two events have different event types, tagged with the `group_id` it belongs to. The UI draws it as a Suture.
+- **Suture**: a dashed line in the Autopsy timeline that joins the two events of a Cross_Lane_Link and is labelled with Δt. A Suture is drawn as soon as both of its events are revealed.
+- **Isolated_Signal_Text**: the finding explanation `"Isolated signal: {n} source ({sources}), no corroborating {missing} evidence. Not escalated."`, where `missing` lists the event types among process, network and heartbeat that are absent from the finding, joined with " or ". For example: "Isolated signal: 1 source (network-collector), no corroborating process or heartbeat evidence. Not escalated."
 - **Forbidden_Wording**: any case-insensitive whole-word match of "cause", "caused", "causes" or "causing", or the phrase "root cause". The word "because" is not Forbidden_Wording.
 - **Policy_Rule**: one row of the policy rule table: `rule_id`, the severities it applies to, the event types it requires, the `ActionType` it recommends and a one-line rationale.
 - **Policy_Engine**: the recommendation and simulation functions in `core/policy_engine.py`.
@@ -39,6 +42,8 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 - **Storage**: the `SQLiteStorage` class in `database/storage.py`.
 - **Pipeline**: the `run_scenario` function in `core/pipeline.py` and the `PipelineResult` it returns.
 - **Replay_Frame**: the view of a PipelineResult after the first N events in file order have been revealed.
+- **Step_Function**: the pure function `next_cursor(command, cursor, total)` in `ui/replay_controls.py`, used by the Step button and by Auto_Play.
+- **Auto_Play**: a UI-layer toggle that, about every 0.6 seconds, advances the cursor by calling the Step_Function, and stops when all events are revealed.
 - **Replay_Time**: the latest event timestamp among the revealed events of a Replay_Frame (event time, UTC).
 - **Processing_Time**: wall-clock UTC time read through an injected clock. It is used only for the time an Approval_Decision was made.
 - **Autopsy_UI**: the Streamlit command center rendered by `app.py` and the `ui/` modules.
@@ -52,13 +57,13 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 #### Acceptance Criteria
 
-1. THE Incident_Builder SHALL accept a Correlation_Report and the sequence of `NormalizedEvent` records it was computed from, and SHALL return a result holding a tuple of Incident_Records and a tuple of Isolated_Findings.
+1. THE Incident_Builder SHALL accept a Correlation_Report, the sequence of `NormalizedEvent` records it was computed from and the `DriftAlert` records behind its alert IDs, and SHALL return a result holding a tuple of Incident_Records and a tuple of Isolated_Findings.
 2. WHEN a Correlation_Result has severity HIGH or CRITICAL, THE Incident_Builder SHALL produce exactly one Incident_Record for it.
 3. THE Incident_Builder SHALL set `incident_id` to `INC-{first_event_id}-{window_start}` where `first_event_id` is the First_Evidence_Event ID and `window_start` is formatted as `YYYYMMDDTHHMMSSZ` in UTC, so that the same Correlation_Result always yields the same `incident_id`.
 4. THE Incident_Builder SHALL set `evidence_event_ids` to the Correlation_Result `event_ids` in the same order (ascending by `(timestamp, event_id)`) and `alert_ids` to the Correlation_Result `alert_ids`.
 5. THE Incident_Builder SHALL copy `severity` from the Correlation_Result without changing it, set `start_time` and `end_time` to `window_start` and `window_end`, set `correlation_window_seconds` to `window_seconds`, set `status` to `open` and leave `causal_status` as `unproven`.
-6. THE Incident_Builder SHALL set `host_id` to the shared host of the Correlation_Result and set `service_id` and `process_id` to those of the First_Evidence_Event.
-7. WHEN the evidence events of an Incident span more than one `service_id` or `process_id`, THE Incident_Builder SHALL name every distinct value in the explanation.
+6. THE Incident_Builder SHALL set `host_id` to the shared host of the Correlation_Result, `service_id` to the Dominant_Service and `process_id` to the Dominant_Process.
+7. WHEN the evidence events of an Incident span more than one `service_id` or `process_id`, THE Incident_Builder SHALL name every distinct value in the explanation, with its evidence event count.
 8. THE Incident_Builder SHALL build one Sequence_Step per distinct event type in the group, ordered by the timestamp of the first event of that type, and SHALL start the explanation with "Probable sequence (correlated, not proven): " followed by the steps, then append the Correlation_Result explanations.
 9. THE Incident_Builder SHALL produce `title` and `explanation` text that contains no Forbidden_Wording.
 10. THE Incident_Builder SHALL record in each Incident_Record the Correlation_Result, the `DriftAlert` records whose IDs are in `alert_ids`, the Sequence_Steps and the Cross_Lane_Links.
@@ -75,9 +80,11 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 1. WHEN a Correlation_Result has severity WARNING, THE Incident_Builder SHALL produce exactly one Isolated_Finding for it and SHALL NOT produce an Incident for it.
 2. THE Isolated_Finding SHALL carry `finding_id` (`FND-{first_event_id}-{window_start}` in the format of 1.3), the label "isolated signal, not escalated", severity WARNING, `event_ids`, `alert_ids`, `sources`, the event types present, `shared_keys`, `rule_ids`, `window_start`, `window_end`, the member alerts and an explanation.
-3. THE Isolated_Finding explanation SHALL start with "Isolated signal, not escalated: ", SHALL state that only one source reported drift, and SHALL contain no Forbidden_Wording.
-4. THE Incident_Builder SHALL return Isolated_Findings sorted by `(window_start, finding_id)`.
-5. THE Policy_Engine SHALL produce no recommendation for an Isolated_Finding.
+3. THE Incident_Builder SHALL set the Isolated_Finding explanation to the Isolated_Signal_Text and SHALL NOT copy the Correlation_Result `explanations` into it.
+4. WHEN every event type is present in a single-source finding, THE Incident_Builder SHALL end the Isolated_Signal_Text with "no corroborating evidence from another source. Not escalated." instead of listing missing types.
+5. THE Isolated_Finding explanation SHALL NOT contain the word "correlated" in any letter case and SHALL contain no Forbidden_Wording.
+6. THE Incident_Builder SHALL return Isolated_Findings sorted by `(window_start, finding_id)`.
+7. THE Policy_Engine SHALL produce no recommendation for an Isolated_Finding.
 
 ### Requirement 3: Policy recommendations
 
@@ -163,12 +170,13 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 4. WHEN a scenario has malformed lines or invalid metric values, THE Pipeline SHALL keep them visible through `issues` and `report.invalid_events` and SHALL analyse the remaining valid events.
 5. THE Pipeline SHALL return equal PipelineResults for repeated runs of the same file.
 6. THE PipelineResult SHALL provide a Replay_Frame for a cursor N, clamped to `0..len(events)`, that holds the first N events in file order, the alerts whose events are all revealed, the Incident_Records and Isolated_Findings whose events are all revealed, and the Replay_Time.
-7. THE PipelineResult SHALL provide lookups of an Incident_Record and of its recommendations by `incident_id`.
-8. THE Pipeline SHALL provide an incident export that returns deterministic JSON text (sorted keys) holding the Incident, its Correlation_Result, its evidence events, its alerts, its recommendations, any supplied audit entries and the note "correlated, not proven".
-9. WHEN `normal_runtime.jsonl` runs, THE Pipeline SHALL return 15 events, no alerts, no Incidents, no Isolated_Findings and no recommendations.
-10. WHEN `cascading_failure.jsonl` runs, THE Pipeline SHALL return 20 events and exactly one CRITICAL Incident whose evidence covers process, network and heartbeat events, whose Sequence_Steps are ordered process, network, heartbeat, and whose recommendations are `preserve_evidence`, `pause_ingestion` and `isolate_service`.
-11. WHEN `isolated_anomaly.jsonl` runs, THE Pipeline SHALL return 15 events, no Incidents, no recommendations and exactly one Isolated_Finding, with severity WARNING and event IDs `("isolated-net-03",)`.
-12. THE Pipeline SHALL NOT import Streamlit, Plotly or the Storage.
+7. THE Replay_Frame SHALL hold every Cross_Lane_Link of every Incident_Record and Isolated_Finding whose two events are both revealed, even when the record itself is not yet fully revealed, ordered by the later event's `(timestamp, event_id)`.
+8. THE PipelineResult SHALL provide lookups of an Incident_Record and of its recommendations by `incident_id`.
+9. THE Pipeline SHALL provide an incident export that returns deterministic JSON text (sorted keys) holding the Incident, its Correlation_Result, its evidence events, its alerts, its recommendations, any supplied audit entries and the note "correlated, not proven".
+10. WHEN `normal_runtime.jsonl` runs, THE Pipeline SHALL return 15 events, no alerts, no Incidents, no Isolated_Findings and no recommendations.
+11. WHEN `cascading_failure.jsonl` runs, THE Pipeline SHALL return 20 events and exactly one CRITICAL Incident whose evidence covers process, network and heartbeat events, whose Sequence_Steps are ordered process, network, heartbeat, and whose recommendations are `preserve_evidence`, `pause_ingestion` and `isolate_service`.
+12. WHEN `isolated_anomaly.jsonl` runs, THE Pipeline SHALL return 15 events, no Incidents, no recommendations and exactly one Isolated_Finding, with severity WARNING and event IDs `("isolated-net-03",)`.
+13. THE Pipeline SHALL NOT import Streamlit, Plotly or the Storage.
 
 ### Requirement 8: Autopsy command-center shell
 
@@ -178,15 +186,18 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 1. THE Autopsy_UI SHALL obtain analysis results only from `run_scenario` and SHALL NOT import `core.baseline_detector`, `core.sliding_window`, `correlate_events`, `build_incidents` or the recommendation function.
 2. THE Autopsy_UI SHALL render a header with the product name, a REPLAY mode badge, a scenario select listing the three scenarios, a per-source status for process, network and heartbeat, and a "SIMULATION ONLY" banner.
-3. THE Autopsy_UI SHALL provide Play, Step and Reset controls whose cursor lives in `st.session_state`: Play reveals all remaining events, Step reveals the next event, and Reset reveals none.
-4. WHEN the selected scenario changes, THE Autopsy_UI SHALL set the cursor to reveal all events and reset the Simulated_Environment to the scenario's initial environment.
-5. THE Autopsy_UI SHALL show the cursor position as "event N of M" and the Replay_Time in UTC, and SHALL disable Step and Play when all events are revealed and Reset when none are.
-6. THE Autopsy_UI SHALL replay with no timers, sleeps or background threads, so that the same sequence of control clicks always shows the same state.
-7. THE Autopsy_UI SHALL show a KPI row for the current Replay_Frame: events received, sources represented, active alerts, incidents and isolated signals.
-8. THE Autopsy_UI SHALL show a live event stream on the left with the source, UTC timestamp, event ID, host, service and process IDs, measurements and an alert badge for each revealed event.
-9. THE Autopsy_UI SHALL arrange the Autopsy tab as event stream on the left, Autopsy timeline in the centre, evidence panel on the right and playbook below, and SHALL keep "Event records" and "Data quality" tabs, the data-quality tab also listing late events, conflicts and invalid events from the Correlation_Report.
-10. THE Autopsy_UI SHALL use the `ui-design.md` tokens (background `#0B0B0F`, surface `#14141C`, 2px borders, hard offset shadows, monospace for IDs, timestamps and values, amber `#FFB020`, orange `#FF6B35`, red `#FF3B4F`, green `#00FF66`) through CSS scoped to `sg-` class names.
-11. WHEN a scenario has no valid events or has replay issues, THE Autopsy_UI SHALL show an empty or degraded state message instead of failing.
+3. THE Autopsy_UI SHALL provide Step, Reveal all and Reset buttons and an Auto_Play toggle, with the cursor in `st.session_state`: Step reveals the next event, Reveal all reveals all remaining events, and Reset reveals none. Each button changes the cursor only through the Step_Function.
+4. WHEN the selected scenario changes, THE Autopsy_UI SHALL set the cursor to reveal all events, turn Auto_Play off, and reset the Simulated_Environment to the scenario's initial environment.
+5. THE Autopsy_UI SHALL show the cursor position as "event N of M" and the Replay_Time in UTC, SHALL disable Step, Reveal all and Auto_Play when all events are revealed, and SHALL disable Reset when none are.
+6. WHILE Auto_Play is on, THE Autopsy_UI SHALL advance the cursor about every 0.6 seconds from a `st.fragment(run_every=...)` in the UI layer by calling the Step_Function with the step command, SHALL rerun the whole page after each advance, and SHALL turn Auto_Play off once all events are revealed.
+7. THE sequence of Replay_Frames shown during Auto_Play SHALL equal the sequence shown by pressing Step repeatedly from the same cursor.
+8. WHEN Reset or Reveal all is pressed while Auto_Play is on, THE Autopsy_UI SHALL turn Auto_Play off.
+9. THE `core/`, `adapters/` and `database/` modules SHALL contain no timers, sleeps or background threads, and THE `.kiro/steering/architecture.md` document SHALL state that timers are allowed only in the UI layer and only to drive the Step_Function.
+10. THE Autopsy_UI SHALL show a KPI row for the current Replay_Frame: events received, sources represented, active alerts, incidents and isolated signals.
+11. THE Autopsy_UI SHALL show a live event stream on the left with the source, UTC timestamp, event ID, host, service and process IDs, measurements and an alert badge for each revealed event.
+12. THE Autopsy_UI SHALL arrange the Autopsy tab as event stream on the left, Autopsy timeline in the centre, evidence panel on the right and playbook below, and SHALL keep "Event records" and "Data quality" tabs, the data-quality tab also listing late events, conflicts and invalid events from the Correlation_Report.
+13. THE Autopsy_UI SHALL use the `ui-design.md` tokens (background `#0B0B0F`, surface `#14141C`, 2px borders, hard offset shadows, monospace for IDs, timestamps and values, amber `#FFB020`, orange `#FF6B35`, red `#FF3B4F`, green `#00FF66`) through CSS scoped to `sg-` class names.
+14. WHEN a scenario has no valid events or has replay issues, THE Autopsy_UI SHALL show an empty or degraded state message instead of failing.
 
 ### Requirement 9: Autopsy timeline
 
@@ -196,7 +207,7 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 1. THE Autopsy_UI SHALL render the Autopsy timeline as a Plotly figure with three swimlanes in the fixed order process, network, heartbeat, all present even when a lane is empty, and UTC event time on the x-axis.
 2. THE Autopsy timeline SHALL show one marker per revealed event, coloured green for no alert, amber for a warning alert and red for a critical alert, and SHALL also distinguish these by marker symbol and legend text.
-3. THE Autopsy timeline SHALL draw each Cross_Lane_Link of each revealed Incident_Record and Isolated_Finding as a dashed Suture between the two event markers, labelled "Δt +S s" where S is `delta_seconds` with one decimal.
+3. THE Autopsy timeline SHALL draw each Cross_Lane_Link held by the Replay_Frame as a dashed Suture between the two event markers, labelled "Δt +S s" where S is `delta_seconds` with one decimal, so that during playback a Suture appears on the frame that reveals the second of its two events, before the Incident card appears.
 4. THE Autopsy timeline SHALL draw no Suture between events that are not in the same Correlation_Result.
 5. THE Autopsy timeline SHALL show the event ID, UTC timestamp, entity IDs, measurements and alert IDs on hover, label both axes with units, and carry the caption "Sutures show correlated evidence, not proven causation."
 6. THE Autopsy timeline figure SHALL be built by a function that takes a Replay_Frame and returns a Plotly figure without calling Streamlit.
@@ -209,8 +220,8 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 #### Acceptance Criteria
 
 1. WHEN at least one Incident_Record is revealed, THE Autopsy_UI SHALL show an evidence panel with an incident selector, a severity badge with text and colour, `incident_id`, title, window, shared keys, rule IDs, explanations, the Cross_Lane_Links with Δt, and an alert table with alert ID, rule ID, observed value, baseline value and severity.
-2. THE evidence panel SHALL show the visible note "CORRELATED, NOT PROVEN: shared keys and timing are evidence of a relationship, not proof of root cause."
-3. WHEN only Isolated_Findings are revealed, THE Autopsy_UI SHALL show an amber card titled "ISOLATED SIGNAL, NOT ESCALATED" with the finding event IDs, rule IDs and explanation, and SHALL show no incident card.
+2. THE evidence panel SHALL show the visible note "CORRELATED, NOT PROVEN: shared keys and timing show a candidate relationship, not proof of origin."
+3. WHEN only Isolated_Findings are revealed, THE Autopsy_UI SHALL show an amber card titled "ISOLATED SIGNAL, NOT ESCALATED" with the finding event IDs, rule IDs and Isolated_Signal_Text, and SHALL show no incident card, no Correlation_Result explanations and no "CORRELATED, NOT PROVEN" note.
 4. WHEN no Incident_Record or Isolated_Finding is revealed, THE Autopsy_UI SHALL show a green "No correlated incident" card that states the cursor position.
 5. THE Autopsy_UI SHALL never display "Root Cause Confirmed" or any Forbidden_Wording.
 
@@ -237,17 +248,19 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 
 #### Acceptance Criteria
 
-1. THE MCP_Server SHALL use `FastMCP` from the official `mcp` Python SDK, register the server name "stitchguard" and run over stdio when executed as a module.
-2. THE MCP_Server SHALL expose the tools `list_scenarios`, `analyze_scenario`, `get_incident` and `explain_link`, each returning JSON-safe data.
-3. THE MCP_Server SHALL resolve a scenario argument only against the configured scenario names and file stems, and IF the argument matches none, THEN it SHALL raise an error listing the valid names and SHALL NOT open any other path.
-4. THE `list_scenarios` tool SHALL return each scenario's name, file stem and description.
-5. THE `analyze_scenario` tool SHALL return the event, alert, issue, Incident, Isolated_Finding and recommendation counts and a summary of each Incident and Isolated_Finding.
-6. THE `get_incident` tool SHALL return the Pipeline incident export for the given scenario and `incident_id`, and SHALL raise an error naming the ID when it does not exist.
-7. WHEN `explain_link` receives two event IDs of the same Correlation_Result, THE MCP_Server SHALL return `linked` true, the group, Incident or Isolated_Finding ID, the shared keys, the absolute Δt in seconds and an explanation containing "correlated, not proven".
-8. WHEN `explain_link` receives two known event IDs that are not in the same Correlation_Result, THE MCP_Server SHALL return `linked` false and a reason, and IF an event ID is unknown, THEN it SHALL raise an error naming the ID.
-9. THE MCP_Server SHALL be read-only: it SHALL obtain results only from `run_scenario`, SHALL offer no approval or simulation tool and SHALL not write to Storage.
-10. THE workspace file `.kiro/settings/mcp.json` SHALL register the server as "stitchguard" with command `python` and arguments `-m mcp_server.stitchguard_mcp`.
-11. No module outside `mcp_server/` and its tests SHALL import `mcp_server` or `mcp`, so that dropping this requirement leaves the rest of the feature working.
+1. THE MCP_Server SHALL use `FastMCP` from the official `mcp` Python SDK, register the server name "stitchguard" and run over stdio both when started with `python -m mcp_server.stitchguard_mcp` from the workspace root and when started by the absolute path of `stitchguard_mcp.py` from any working directory.
+2. THE MCP_Server SHALL locate the repository root from its own `__file__`, add it to the front of `sys.path` only when it is missing, and resolve every scenario path from that root, never from the working directory.
+3. THE MCP_Server SHALL expose the tools `list_scenarios`, `analyze_scenario`, `get_incident` and `explain_link`, each returning JSON-safe data.
+4. THE MCP_Server SHALL resolve a scenario argument only against the configured scenario names and file stems, and IF the argument matches none, THEN it SHALL raise an error listing the valid names and SHALL NOT open any other path.
+5. THE `list_scenarios` tool SHALL return each scenario's name, file stem and description.
+6. THE `analyze_scenario` tool SHALL return the event, alert, issue, Incident, Isolated_Finding and recommendation counts and a summary of each Incident and Isolated_Finding.
+7. THE `get_incident` tool SHALL return the Pipeline incident export for the given scenario and `incident_id`, and SHALL raise an error naming the ID when it does not exist.
+8. WHEN `explain_link` receives two event IDs of the same HIGH or CRITICAL Correlation_Result, THE MCP_Server SHALL return `linked` true, the `group_id`, the `incident_id`, the shared keys, the absolute Δt in seconds and an explanation containing "correlated, not proven".
+9. WHEN `explain_link` receives two event IDs of the same WARNING Correlation_Result, THE MCP_Server SHALL return `linked` true, the `group_id`, the `finding_id`, the shared keys, the absolute Δt in seconds and the finding's Isolated_Signal_Text, with no "correlated" wording.
+10. WHEN `explain_link` receives two known event IDs that are not in the same Correlation_Result, THE MCP_Server SHALL return `linked` false and a reason, and IF an event ID is unknown, THEN it SHALL raise an error naming the ID.
+11. THE MCP_Server SHALL be read-only: it SHALL obtain results only from `run_scenario`, SHALL offer no approval or simulation tool and SHALL not write to Storage.
+12. THE workspace file `.kiro/settings/mcp.json` SHALL register the server as "stitchguard" with command `python` and arguments `-m mcp_server.stitchguard_mcp`.
+13. No module outside `mcp_server/` and its tests SHALL import `mcp_server` or `mcp`, so that dropping this requirement leaves the rest of the feature working.
 
 ### Requirement 13: Verification
 
@@ -258,9 +271,12 @@ Correlation is a hypothesis. No output of this feature states or implies that on
 1. THE test suite SHALL include unit tests for the Incident_Builder, the Policy_Engine and the Storage, and integration tests for the three scenarios through the Pipeline.
 2. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that an AST scanner flags every generated form of Host_API import or call and that the Policy_Engine module has no finding.
 3. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that no action is simulated without an approving Approval_Decision and that a refused simulation leaves the Simulated_Environment unchanged.
-4. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that every Incident built from generated events has two or more evidence event IDs and that its title and explanation contain no Forbidden_Wording.
+4. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that every Incident built from generated events has two or more evidence event IDs, a title and explanation with no Forbidden_Wording, and the Dominant_Service as `service_id`, and that every Isolated_Finding explanation is the Isolated_Signal_Text with no "correlated" wording.
 5. THE test suite SHALL include a Hypothesis property test, with `max_examples=50`, showing that Incidents and actions survive a Storage round trip unchanged.
 6. THE test suite SHALL include a Streamlit `AppTest` smoke test that runs each of the three scenarios with an in-memory database and asserts no exception and the expected incident, isolated-signal or no-incident card.
-7. THE test suite SHALL include a static test that the UI and `app.py` do not import detection, correlation or incident-construction functions.
-8. WHEN the MCP requirement is implemented, THE test suite SHALL include tests that call each MCP tool and assert its output and its unknown-input errors.
-9. THE existing tests SHALL keep passing, and `ruff check .` and `pytest -q` SHALL pass in CI.
+7. THE test suite SHALL include a static test that the UI and `app.py` do not import detection, correlation or incident-construction functions, and that `core/`, `adapters/` and `database/` import no `time`, `sched` or `asyncio` module and call no `sleep`, with `threading` allowed only in `database/storage.py` for `threading.Lock`.
+8. THE test suite SHALL include a unit test that the `isolated_anomaly.jsonl` finding explanation equals "Isolated signal: 1 source (network-collector), no corroborating process or heartbeat evidence. Not escalated." and contains no "correlated" wording.
+9. THE test suite SHALL include unit tests showing that a two-service incident takes the service with more evidence events as `service_id`, that a tie takes the alphabetically first service, and that the explanation names both services.
+10. THE test suite SHALL include unit tests showing that the Auto_Play tick sequence equals repeated Step calls and stops at the end, and that for `cascading_failure.jsonl` the frame at cursor 7 holds one Suture and no Incident, the frame at cursor 14 holds two Sutures and no Incident, and the frame at cursor 20 holds two Sutures and the Incident.
+11. WHEN the MCP requirement is implemented, THE test suite SHALL include tests that call each MCP tool and assert its output and its unknown-input errors, and a test that loads `stitchguard_mcp.py` by absolute path with `runpy.run_path` and finds the four tools registered.
+12. THE existing tests SHALL keep passing, and `ruff check .` and `pytest -q` SHALL pass in CI.
