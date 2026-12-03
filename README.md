@@ -1,199 +1,161 @@
-# StitchGuard
+<p align="center">
+  <img src="docs/assets/stitchguard-logo.svg" alt="StitchGuard logo" width="160">
+</p>
 
-**Cross-Layer Runtime Incident Reconstruction & Safe Policy Response**
+<h1 align="center">StitchGuard</h1>
 
-StitchGuard turns disconnected process, network, and service-health observations into evidence-linked incident timelines. It is designed to help an engineer understand how several runtime signals may be related, inspect the supporting evidence, and rehearse a containment response without changing the host operating system.
+<p align="center">
+  <b>Cross-layer runtime incident reconstruction and safe, human-approved response.</b><br>
+  See the signals. Stitch the evidence. Respond with confidence.
+</p>
 
-> **Project status:** Architectural foundation and deterministic demonstration scaffold. The ingestion, correlation, incident-building, and policy modules are deliberately separated so they can be implemented and verified against the Kiro specifications in small steps.
+<p align="center">
+  <a href="https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/">Live app</a> ·
+  <a href="[YOUTUBE_URL]">Demo video (under 3 min)</a> ·
+  <a href="KIRO_USAGE.md">How we used Kiro</a> ·
+  Kiroween 2026, Frankenstein category
+</p>
 
-## 1. Problem
+---
 
-Runtime incidents rarely appear as one unmistakable failure. Process activity, network behaviour, and service heartbeats are often observed by separate tools. An engineer must manually reconcile timestamps, identifiers, and context to understand whether isolated warnings are part of a larger event.
+## The problem
 
-StitchGuard focuses on that investigation gap. It brings multiple signal types into one event contract and provides a place to correlate evidence without claiming that temporal proximity proves causation.
+When something goes wrong at runtime, the clues are scattered across tools. A process monitor sees a burst of child processes. A network tool sees an outbound traffic spike. A health checker sees missed heartbeats. Each alert on its own looks minor, so an engineer has to line up timestamps and identifiers by hand to discover they are one incident.
 
-## 2. Proposed solution
+## What StitchGuard does
 
-The application is designed around a five-stage pipeline:
+StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and correlation engine, a visual investigation UI, a safe response simulator and an MCP server, stitched into one workflow.
 
-1. **Collect** process, network, and heartbeat events (or replay deterministic local JSONL traces).
-2. **Normalize** source-specific payloads into a validated event contract.
-3. **Detect and correlate** deviations within bounded event-time windows and shared entity relationships.
-4. **Reconstruct** an incident with its supporting events, triggered rules, and explainable links.
-5. **Recommend and simulate** an auditable response playbook without executing destructive host actions.
+1. **Replays** process, network and heartbeat telemetry from deterministic JSONL traces.
+2. **Detects drift** against documented per-metric baselines (warning and critical thresholds, each with a written rationale).
+3. **Correlates** alerts only when they share a host plus a service or process **and** fall inside a 60-second event-time window. Time proximity alone never links two events.
+4. **Reconstructs** linked evidence into an incident on the **Autopsy** timeline: three swimlanes, with "sutures" stitching events across lanes and labelled with the time gap between them.
+5. **Explains** every link: shared keys, time deltas, triggered rules, and a visible *correlated, not proven* note.
+6. **Refuses to over-escalate.** A lone anomaly stays an amber *isolated signal, not escalated* finding instead of a false critical incident.
+7. **Recommends a response** (isolate service, pause ingestion, preserve evidence). Nothing happens until a person approves it, and the action is then **simulated** against an in-memory environment, never the host. Approvals, rejections and outcomes go to a SQLite audit trail and can be exported as JSON.
+8. **Lets Kiro investigate**: a read-only MCP server exposes incidents and link explanations to the Kiro agent.
 
-The initial product is local-first and requires no external API, model key, telemetry account, or special hardware.
+### Severity ladder
 
-## 3. Frankenstein architecture
+| Distinct alerting sources | Severity |
+| --- | --- |
+| 1 | Warning (isolated signal, never an incident) |
+| 2 | High, or Critical if any alert is critical |
+| 3 | Critical |
 
-The Frankenstein integration is intentional: independent runtime signal sources become more useful when their events share one contract and are examined together.
+## Try it
 
-```mermaid
-flowchart TD
-    P[Process adapter] --> N[Event normalizer]
-    W[Network adapter] --> N
-    H[Heartbeat adapter] --> N
-    R[Deterministic JSONL replay] --> N
-    N --> S[Pydantic event contract]
-    S --> D[Baseline drift detector]
-    D --> T[Sliding event-time window]
-    T --> C[Cross-source correlation engine]
-    C --> I[Incident builder]
-    I --> U[Incident timeline and evidence UI]
-    I --> Q[Policy recommendation]
-    Q --> M[Safe containment simulator]
-    M --> A[Audit history]
-    A --> DB[(SQLite)]
-    DB --> U
-```
+**Online:** open https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/. If Streamlit shows a wake-up button, click it and wait about 30 seconds.
 
-The first deployable build emphasizes deterministic replay and the user interface. Core modules remain independently testable and will be implemented incrementally against the specifications in `.kiro/specs/`.
+1. Choose **Cascading failure** and press **Auto-play**. Watch the stitches appear between lanes.
+2. Open the incident and read the evidence panel.
+3. Press **Approve and simulate**, then check the audit history and export the incident JSON.
+4. Switch to **Isolated anomaly** to see a single spike correctly left unescalated.
+5. **Normal runtime** produces no alerts at all.
 
-## 4. Technology stack
+No login, API key or special hardware is needed.
 
-| Concern | Technology | Responsibility |
-| --- | --- | --- |
-| Application interface | Streamlit | Local and hosted command-center UI |
-| Event contract | Pydantic v2 | Validation and serialization |
-| Data utilities | Pandas | Tabular event inspection |
-| Visualization | Plotly | Timeline and runtime signal views |
-| Local persistence | SQLite | Incident and action history |
-| Validation | Pytest, Hypothesis | Unit, integration, and property tests |
-| Static checks | Ruff | Python linting |
-| Engineering workflow | Kiro IDE | Spec-driven implementation and workspace hooks |
-| Automation | GitHub Actions | Lint, test, and workspace checks |
-
-Python 3.11 or newer is supported. Dependency versions are declared in `requirements.txt`.
-
-## 5. Event contract
-
-Every normalized event has a stable event identifier, a source/type, a UTC-aware ISO-8601 timestamp, and explicit correlation keys:
-
-- `host_id`
-- `service_id`
-- `process_id`
-
-All three linking keys are mandatory in this project contract, including for heartbeat and network observations. Adapters must provide a known entity mapping; they must not invent relationships when the mapping is unavailable.
-
-Payload-specific measurements belong in a validated metrics mapping. Additional source context belongs in attributes. Unknown fields are rejected so schema drift is visible during development.
-
-## 6. Correlation and incident semantics
-
-StitchGuard uses bounded event-time windows and explicit entity relationships. A shared host, process, or service relationship is required in addition to temporal proximity. The initial demonstration uses a 60-second correlation window.
-
-A **drift alert** describes a deviation from a configured baseline or rule. A **correlated incident** represents multiple supporting observations linked by the correlation policy. One isolated warning must not be promoted to a critical multi-source incident.
-
-An incident timeline is an evidence-backed interpretation, not proof of causation. The UI must distinguish observed facts, rule outputs, and inferred relationships. Use wording such as "correlated evidence" and "probable sequence"; do not claim definitive root cause without independent proof.
-
-## 7. Deterministic demonstration scenarios
-
-The `scenarios/` directory contains original synthetic JSON Lines fixtures:
-
-| File | Events | Intended outcome |
-| --- | ---: | --- |
-| `normal_runtime.jsonl` | 15 | Healthy process, network, and heartbeat baseline |
-| `cascading_failure.jsonl` | 20 | Process burst followed by outbound network spike and heartbeat failure, linked within 60 seconds |
-| `isolated_anomaly.jsonl` | 15 | One network spike amid otherwise healthy observations; warning, not critical incident |
-
-These traces are fabricated for this project. They contain no production logs, credentials, personal data, or datasets from earlier projects. Replaying a scenario must produce the same event sequence and expected result on each run.
-
-## 8. Safe containment policy
-
-Containment is simulation-only. A playbook records a proposed action, a human approval state, a simulation result, and an audit timestamp. The implementation must never terminate host processes, alter firewall rules, modify routes, or execute operating-system commands.
-
-The codebase must not introduce `os.kill`, subprocess execution, shell/system calls, or real firewall changes. An action marked as simulated must remain an application-level state transition with an audit record.
-
-## 9. Installation
-
-Clone the repository and create an isolated Python environment:
+**Locally** (Python 3.11 or newer):
 
 ```bash
 git clone https://github.com/SujitSaiY2007/stitchguard-runtime-drift.git
 cd stitchguard-runtime-drift
-
 python -m venv .venv
-# Windows PowerShell:
-.venv\Scripts\Activate.ps1
-# macOS/Linux:
-# source .venv/bin/activate
-
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-No API keys, secrets, external services, or network integrations are required by the replay workflow. Installing Python packages requires an internet connection unless the packages are already cached.
-
-## 10. Run the application
-
-```bash
+# Windows: .venv\Scripts\activate    macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
 streamlit run app.py
 ```
 
-The replay workbench loads the three local JSONL scenarios through a deterministic adapter and Pydantic normalization boundary. It displays an event-time scatter timeline, normalized event records, source filters, a JSON export, and line-level data-quality results. Drift scoring, correlation, incident reconstruction, and policy simulation remain pending for the substantive Kiro phase.
+## Architecture
 
-## 11. Testing and quality checks
+```mermaid
+flowchart LR
+    subgraph Sources
+      P[Process telemetry]
+      N[Network telemetry]
+      H[Heartbeat telemetry]
+    end
+    P & N & H --> R[Deterministic JSONL replay]
+    R --> E[Pydantic event contract]
+    E --> D[Baseline drift detector]
+    D --> C[Event-time correlation engine]
+    C --> I[Incident builder]
+    I --> UI[Autopsy command-center UI]
+    I --> PE[Policy engine: recommend]
+    PE -->|human approval| SIM[Simulated environment]
+    SIM --> DB[(SQLite audit trail)]
+    DB --> UI
+    I --> MCP[Read-only MCP server] --> K[Kiro agent]
+```
 
-Run the same checks used by GitHub Actions:
+| Module | Responsibility |
+| --- | --- |
+| `adapters/` | Replay and source-specific input mapping |
+| `core/event_schema.py` | Strict, UTC-aware Pydantic event and incident contracts |
+| `core/baseline_detector.py`, `config.py` | Per-metric baseline rules and drift alerts |
+| `core/sliding_window.py` | Streaming event-time window with late-event and duplicate handling |
+| `core/correlation_engine.py` | Entity-linked grouping, severity ladder, explanations |
+| `core/incident_builder.py` | Incidents, isolated findings, sequence steps and sutures |
+| `core/policy_engine.py` | Recommendation rules and approval-gated simulation |
+| `core/pipeline.py` | One call from scenario to everything the UI shows |
+| `database/storage.py` | SQLite incident and action audit history |
+| `ui/`, `app.py` | Streamlit Autopsy command center |
+| `mcp_server/` | Read-only MCP tools for Kiro |
+
+The UI holds no detection logic, and only `core/pipeline.py` is called from it.
+
+## Safety by design
+
+- Containment is **simulation only**. The policy module may import only an allow-listed set of modules, and a property test parses its source to prove it never reaches `subprocess`, `os`, `signal`, `socket`, `shutil` or any other host API.
+- No simulation runs without explicit approval, and rejections are audited too.
+- The MCP server is read-only. It has no approve or simulate tool, so a person always makes the call.
+- Explanations never claim causation. A test bans words such as "caused" and "root cause".
+
+## Quality
 
 ```bash
 ruff check .
 pytest -q
 ```
 
-The current pre-Kiro tests cover:
+[N] tests, including [N] Hypothesis property tests covering arrival-order independence, no linking across hosts, the 60-second span bound, duplicate idempotence, the severity ladder, JSON round trips and simulator safety. A property test found a real floating-point overflow in the drift score, which was then fixed. GitHub Actions runs Ruff and the full suite on every push and checks that the `.kiro/` workspace is present.
 
-- Pydantic schema validation and UTC timestamps.
-- Scenario event counts, identifiers, ordering, and linking keys.
-- Deterministic JSONL replay and line-level parse/validation diagnostics.
-- Missing-file handling and explicit entity-mapping validation.
+## Built with Kiro
 
-The Kiro phase must add and run tests for window boundaries, cross-entity isolation, incident severity separation, and simulation-only policy semantics. Property-based tests should validate the completed pipeline as well as the fixed demonstrations.
-
-## 12. Repository structure
+All detection, correlation, incident, response, UI and MCP code was built through native Kiro specs with human review gates, steered by seven steering documents and guarded by three agent hooks. The full account, including what we decided versus what Kiro generated, is in **[KIRO_USAGE.md](KIRO_USAGE.md)**.
 
 ```text
-.
-├── .github/workflows/ci.yml
-├── .kiro/
-│   ├── hooks/
-│   ├── specs/
-│   └── steering/
-├── .streamlit/config.toml
-├── adapters/
-├── core/
-├── database/
-├── scenarios/
-├── tests/
-├── ui/
-├── app.py
-├── config.py
-├── pyproject.toml
-├── requirements.txt
-└── README.md
+.kiro/
+├── specs/
+│   ├── drift-and-correlation-engine/        requirements, design, tasks
+│   ├── incident-autopsy-and-safe-response/  requirements, design, tasks
+│   └── SPEC-01 … SPEC-06                    earlier reference specs
+├── steering/   product, architecture, event-contract, coding-standards, testing, security, ui-design
+└── hooks/      event-contract validator, targeted test runner, pre-task quality gate
 ```
 
-The module boundaries are deliberate: adapters collect or replay; core modules validate, detect, correlate, build incidents, and evaluate policies; database code persists records; UI modules render state and collect user input. UI code must not implement correlation policy, and adapters must not write directly to the database.
+## Demo scenarios
 
-## 13. Continuous integration and deployment
+| File | Events | Expected result |
+| --- | ---: | --- |
+| `scenarios/normal_runtime.jsonl` | 15 | No alerts, no incident |
+| `scenarios/cascading_failure.jsonl` | 20 | One critical incident linking process, network and heartbeat evidence within 49 seconds |
+| `scenarios/isolated_anomaly.jsonl` | 15 | One isolated network warning, not escalated |
 
-GitHub Actions runs on every push and pull request. It installs the declared dependencies, verifies that `.kiro/specs`, `.kiro/steering`, and `.kiro/hooks` exist, runs `ruff check .`, and executes `pytest -q`.
+The traces are synthetic and were written for this project. They contain no production data. The engine never looks at scenario names; its results depend only on event data.
 
-For Streamlit Community Cloud, connect this GitHub repository, select the `main` branch and `app.py` as the entry point. The repository includes its Streamlit theme configuration. No secrets configuration is necessary for deterministic replay. Streamlit Community Cloud deployment is configured in the hosting account; GitHub Actions validates the repository but does not provision that external deployment.
+## Known limitations
 
-## 14. Kiro workflow and implementation provenance
+- Telemetry comes from replayed traces; live collectors are future work.
+- On Streamlit Community Cloud the SQLite audit file resets when the app restarts.
+- Correlation is a probable sequence, not proof of causation.
 
-This repository is prepared for Kiro Spec-Driven Development. The `.kiro/steering/` documents define the product, architecture, event contract, coding standards, testing expectations, security boundaries, and UI standards. The six specifications define requirements, design/data flow, task checklists, and validation plans. The project hooks are intended to support focused validation during Kiro work.
+## Pre-existing work
 
-**Important provenance distinction:** The replay adapter, event normalizer, replay engine, replay UI increment, and its tests on the pre-Kiro branch were implemented outside Kiro while credits were pending. They are not represented as Kiro-generated. The presence of `.kiro/` files alone is not evidence of Kiro usage.
+The repository was created on 1 December 2026, inside the Kiroween submission period. Before Kiro credits were available, a foundation was prepared with another AI assistant: the event schema, the three scenario fixtures, the replay adapter, an initial Streamlit screen, CI, the reference specs, steering documents and hooks. All product logic was then built with Kiro; commits prefixed `kiro:` mark that work. See [docs/BUILD_PHASES.md](docs/BUILD_PHASES.md).
 
-Kiroween requires a working application built using Kiro. Before submission, Kiro must be used substantively to implement and verify the remaining detector, event-time correlation, incident reconstruction, evidence UI, and safe policy/audit flow. The Kiro phase must also review the replay increment as needed. Record only workflows, hooks, tests, and spec tasks that were actually executed; do not claim future Kiro work as completed.
+The idea was inspired by the author's earlier university Computer Networks case study on eBPF syscall telemetry. No code, data, models or figures from that project are used here.
 
-## 15. License, scope, and limitations
+## License
 
-StitchGuard is distributed under the Apache License, Version 2.0. See the existing `LICENSE` file in the repository; it is retained as the authoritative license text.
-
-The initial release is a deterministic, local-first demonstration foundation. It is not a production SIEM, endpoint detection agent, autonomous response system, or proof of incident causality. Live process sampling, persistence enhancements, and advanced correlation policies must be added only after their specifications and safety tests are complete.
-
----
-
-**Kiroween 2026 — Frankenstein category.** The goal is to demonstrate that independently useful runtime signals become more actionable when they are normalized, correlated, explained, and connected to a safe response workflow.
+[Apache License 2.0](LICENSE).
