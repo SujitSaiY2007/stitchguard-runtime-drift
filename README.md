@@ -11,10 +11,24 @@
 
 <p align="center">
   <a href="https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/">Live app</a> ·
-  <a href="[YOUTUBE_URL]">Demo video (under 3 min)</a> ·
+  <a href="https://youtu.be/vYvBz5n14RE">Demo video (under 3 min)</a> ·
   <a href="KIRO_USAGE.md">How we used Kiro</a> ·
   Kiroween 2026
 </p>
+
+<p align="center">
+  <a href="https://youtu.be/vYvBz5n14RE" title="Watch the StitchGuard demo on YouTube">
+    <img src="docs/assets/stitchguard-demo-video-thumbnail.jpg" alt="Watch the StitchGuard demo video on YouTube" width="720">
+  </a><br>
+  <sub>▶ Click to watch the demo on YouTube (under 3 minutes)</sub>
+</p>
+
+| | |
+| --- | --- |
+| **Live app** | [https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/](https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/) |
+| **Demo video** | [https://youtu.be/vYvBz5n14RE](https://youtu.be/vYvBz5n14RE) |
+| **Source code** | [https://github.com/SujitSaiY2007/stitchguard-runtime-drift](https://github.com/SujitSaiY2007/stitchguard-runtime-drift) |
+| **Kiro write-up** | [KIRO_USAGE.md](KIRO_USAGE.md) |
 
 <p align="center">
   <b>Category:</b> Frankenstein &nbsp;·&nbsp; <b>Also entered for:</b> Best Student Project (Frankenstein)
@@ -49,7 +63,7 @@ StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and co
 
 ## Try it
 
-**Online:** open https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/. If Streamlit shows a wake-up button, click it and wait about 30 seconds.
+**Online:** open the [live app](https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/). If Streamlit shows a wake-up button, click it and wait about 30 seconds.
 
 1. Choose **Cascading failure** and press **Auto-play**. Watch the stitches appear between lanes.
 2. Open the incident and read the evidence panel.
@@ -59,7 +73,7 @@ StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and co
 
 No login, API key or special hardware is needed.
 
-**Locally** (Python 3.11 or newer):
+**Locally** (Python 3.11 or newer), from the [GitHub repository](https://github.com/SujitSaiY2007/stitchguard-runtime-drift):
 
 ```bash
 git clone https://github.com/SujitSaiY2007/stitchguard-runtime-drift.git

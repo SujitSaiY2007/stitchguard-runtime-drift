@@ -1,5 +1,7 @@
 # How we used Kiro
 
+**Links:** [Live app](https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/) · [Demo video](https://youtu.be/vYvBz5n14RE) · [Source code](https://github.com/SujitSaiY2007/stitchguard-runtime-drift)
+
 StitchGuard's drift detector, sliding window, correlation engine, incident builder, approval-gated policy simulator, SQLite audit storage, pipeline, Autopsy UI and MCP server were all built in the **Kiro IDE** through native specs. This page is the write-up for the Kiroween 2026 judges. Across the whole build we used about 624 of our 4,000 Kiro credits.
 
 ## 1. Spec-driven development
