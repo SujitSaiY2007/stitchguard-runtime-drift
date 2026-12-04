@@ -2,7 +2,7 @@
 
 **Updated:** 2026-12-03  
 **Hackathon:** Kiroween 2026 — Frankenstein  
-**Status:** Kiro phase under way. Phase 1 below was prepared outside Kiro; phase 2 is the Kiro-built product.
+**Status:** Complete. Phase 1 below was prepared outside Kiro; phase 2 is the Kiro-built product.
 
 ## Phase 1 (1 to 2 Dec 2026): foundation prepared outside Kiro
 
@@ -39,8 +39,8 @@ All phase 2 commits are prefixed `kiro:`. See [KIRO_USAGE.md](../KIRO_USAGE.md) 
 
 | Native Kiro spec | Delivered | Status |
 | --- | --- | --- |
-| `drift-and-correlation-engine` | Baseline rules, drift detector, sliding window, correlation engine, severity ladder, 121 tests including 9 Hypothesis properties | Complete (commit `ab3ae42`) |
-| `incident-autopsy-and-safe-response` | Incident builder, isolated findings, approval-gated policy simulator, SQLite audit, pipeline, Autopsy UI, read-only MCP server | [Complete (commit `…`)] |
+| `drift-and-correlation-engine` | Baseline rules, drift detector, sliding window, correlation engine, severity ladder, 121 tests including 9 Hypothesis property tests | Complete (commit `ab3ae42`) |
+| `incident-autopsy-and-safe-response` | Incident builder, isolated findings, approval-gated policy simulator, SQLite audit, pipeline, Autopsy UI, read-only MCP server | Complete (commit `466697f`); live-escalation polish in `55e53cd` |
 
 ## Safety and data boundaries
 
