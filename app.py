@@ -42,8 +42,8 @@ from ui.replay_controls import ensure_state, format_utc, mark_full_run, render_r
 from ui.theme import inject_css
 
 ROOT = Path(__file__).resolve().parent
+# Width ratios of the event stream, Autopsy timeline and evidence panel.
 AUTOPSY_COLUMNS: tuple[float, ...] = (1, 2, 1.3)
-"""Width ratios of the event stream, Autopsy timeline and evidence panel."""
 
 
 def load_scenario(path: Path) -> tuple[list[dict[str, Any]], list[str]]:
