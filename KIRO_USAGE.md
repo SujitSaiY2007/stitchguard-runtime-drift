@@ -1,6 +1,6 @@
 # How we used Kiro
 
-StitchGuard's drift detector, sliding window, correlation engine, incident builder, approval-gated policy simulator, SQLite audit storage, pipeline, Autopsy UI and MCP server were all built in the **Kiro IDE** through native specs. This page is the write-up for the Kiroween 2026 judges. Items in [brackets] are filled in with final numbers before submission.
+StitchGuard's drift detector, sliding window, correlation engine, incident builder, approval-gated policy simulator, SQLite audit storage, pipeline, Autopsy UI and MCP server were all built in the **Kiro IDE** through native specs. This page is the write-up for the Kiroween 2026 judges. Across the whole build we used about 624 of our 4,000 Kiro credits.
 
 ## 1. Spec-driven development
 
@@ -34,13 +34,14 @@ We built the product with two native Kiro specs. Each one had a human review gat
   - a Reject button, so refusals are audited too
   - replay-time action timestamps, which keep output deterministic
   - a read-only MCP server
-- **Result:** [tasks complete, test count, credits, time].
+- **Result:** all 37 tasks complete. The suite grew to 481 tests, with Ruff clean.
+- **Polish pass:** after reviewing the running app, we updated this spec and Kiro implemented the changes. Incidents now escalate live from High to Critical as evidence is revealed, the timeline keeps a fixed axis with thicker stitches, the evidence panel was reorganised, and the audit history shows each action's status. The suite now has 566 tests.
 
 The six `SPEC-0x.md` files in `.kiro/specs/` are the earlier reference specs that the native specs were generated from.
 
 ### Spec versus vibe coding
 
-We used specs for everything with correctness or safety rules, because every requirement maps to a test. [Vibe-coded changes, if any: for example small UI copy or layout tweaks.]
+We used specs for everything with correctness or safety rules, because every requirement maps to a test. Even the UI polish pass went through the spec: we changed the requirements first, then let Kiro implement them.
 
 ## 2. Steering
 
@@ -66,11 +67,10 @@ Three hooks in [`.kiro/hooks/`](.kiro/hooks/) use Kiro's v1 hook format:
 | Targeted test runner | `PostFileSave` on Python sources and tests | Runs the test suite so regressions show up during the session |
 | Pre-task quality gate | `PreTaskExec` | Runs `ruff check .` and `pytest -q` before every spec task, so no task starts on a broken build |
 
-[Screenshot: a hook run in the Kiro session]
 
 ## 4. Property-based testing
 
-[N] Hypothesis property tests check invariants rather than hand-picked examples:
+17 Hypothesis property tests check invariants rather than hand-picked examples:
 
 - results are identical for any arrival order of the same events
 - events on different hosts are never linked
@@ -85,7 +85,6 @@ Three hooks in [`.kiro/hooks/`](.kiro/hooks/) use Kiro's v1 hook format:
 
 **A real bug found by a property test.** The threshold-banding property generated a denormal critical threshold, which made `_deviation_score` overflow to infinity. Kiro fixed it by clamping the ratio. No hand-written example would have caught it.
 
-[Screenshot: the failing Hypothesis example and the fix]
 
 ## 5. MCP
 
@@ -98,7 +97,6 @@ We built a read-only MCP server, [`mcp_server/stitchguard_mcp.py`](mcp_server/st
 
 Inside Kiro you can ask *"why was the heartbeat failure linked to the network spike?"*, and Kiro answers from StitchGuard's own evidence: the shared keys, the time gap and the triggered rules. There is deliberately no approve or simulate tool.
 
-[Screenshot: Kiro calling the StitchGuard MCP server]
 
 ## 6. What we decided versus what Kiro did
 

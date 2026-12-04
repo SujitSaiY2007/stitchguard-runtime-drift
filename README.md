@@ -13,7 +13,11 @@
   <a href="https://stitchguard-runtime-drift-c9avvjtsvcwbunvwglocnr.streamlit.app/">Live app</a> ·
   <a href="[YOUTUBE_URL]">Demo video (under 3 min)</a> ·
   <a href="KIRO_USAGE.md">How we used Kiro</a> ·
-  Kiroween 2026, Frankenstein category
+  Kiroween 2026
+</p>
+
+<p align="center">
+  <b>Category:</b> Frankenstein &nbsp;·&nbsp; <b>Also entered for:</b> Best Student Project (Frankenstein)
 </p>
 
 ---
@@ -29,17 +33,17 @@ StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and co
 1. **Replays** process, network and heartbeat telemetry from deterministic JSONL traces.
 2. **Detects drift** against documented per-metric baselines (warning and critical thresholds, each with a written rationale).
 3. **Correlates** alerts only when they share a host plus a service or process **and** fall inside a 60-second event-time window. Time proximity alone never links two events.
-4. **Reconstructs** linked evidence into an incident on the **Autopsy** timeline: three swimlanes, with "sutures" stitching events across lanes and labelled with the time gap between them.
+4. **Reconstructs** linked evidence into an incident on the **Autopsy** timeline, live: as replayed evidence arrives, an incident appears as High once two sources link and escalates to Critical when the third joins. The timeline has three swimlanes, with "sutures" stitching events across lanes and labelled with the time gap between them.
 5. **Explains** every link: shared keys, time deltas, triggered rules, and a visible *correlated, not proven* note.
 6. **Refuses to over-escalate.** A lone anomaly stays an amber *isolated signal, not escalated* finding instead of a false critical incident.
-7. **Recommends a response** (isolate service, pause ingestion, preserve evidence). Nothing happens until a person approves it, and the action is then **simulated** against an in-memory environment, never the host. Approvals, rejections and outcomes go to a SQLite audit trail and can be exported as JSON.
+7. **Recommends a response** (isolate service, pause ingestion, preserve evidence). Nothing happens until a person presses **Approve & simulate**, and the action is then **simulated** against an in-memory environment, never the host. Approvals, rejections and outcomes go to a SQLite audit trail and can be exported as JSON.
 8. **Lets Kiro investigate**: a read-only MCP server exposes incidents and link explanations to the Kiro agent.
 
 ### Severity ladder
 
 | Distinct alerting sources | Severity |
 | --- | --- |
-| 1 | Warning (isolated signal, never an incident) |
+| 1 | Warning (isolated signal, not escalated; never an incident) |
 | 2 | High, or Critical if any alert is critical |
 | 3 | Critical |
 
@@ -50,8 +54,8 @@ StitchGuard is a Frankenstein: three unrelated telemetry sources, a drift and co
 1. Choose **Cascading failure** and press **Auto-play**. Watch the stitches appear between lanes.
 2. Open the incident and read the evidence panel.
 3. Press **Approve & simulate**, then check the audit history and export the incident JSON.
-4. Switch to **Isolated anomaly** to see a single spike correctly left unescalated.
-5. **Normal runtime** produces no alerts at all.
+5. Switch to **Isolated Anomaly** to see a single spike correctly left as an *isolated signal, not escalated*.
+6. **Normal Runtime** produces no alerts at all.
 
 No login, API key or special hardware is needed.
 
@@ -118,7 +122,7 @@ ruff check .
 pytest -q
 ```
 
-[N] tests, including [N] Hypothesis property tests covering arrival-order independence, no linking across hosts, the 60-second span bound, duplicate idempotence, the severity ladder, JSON round trips and simulator safety. A property test found a real floating-point overflow in the drift score, which was then fixed. GitHub Actions runs Ruff and the full suite on every push and checks that the `.kiro/` workspace is present.
+566 tests, including 17 Hypothesis property tests covering arrival-order independence, no linking across hosts, the 60-second span bound, duplicate idempotence, the severity ladder, JSON round trips and simulator safety. A property test found a real floating-point overflow in the drift score, which was then fixed. GitHub Actions runs Ruff and the full suite on every push and checks that the `.kiro/` workspace is present.
 
 ## Built with Kiro
 
